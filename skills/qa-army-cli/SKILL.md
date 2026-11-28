@@ -71,32 +71,33 @@ live Test Run URL when present.
 
 ## Per-PR dynamic and regression runs
 
-QA.army runs dynamic tests and regression tests on qualifying pull requests with a matching Vercel preview when the GitHub App
-and Project integration are connected and both suites are configured. The App posts a `QA.army`
-check (not a CLI GitHub Action). Both suites must pass with complete Runs,
-finalized evidence, and cleanup. Free is $0 with 10 tests total and 100 Runs
-total, no card and no renewal; for more capacity, Upgrade or Get started.
+The QA.army GitHub App owns the `QA.army` check and sticky comment for the
+current PR commit. Use complete passing Runs, finalized evidence, and confirmed
+cleanup to verify the result. Free is $0 with 10 tests total and 100 Runs total,
+no card and no renewal. For more capacity, Upgrade or Get started.
 
 ### Set up
 
-1. Confirm the QA.army GitHub App is installed and the Project links the GitHub
-   repository plus Vercel Project in the product UI. The CLI does not create
-   that install.
-2. With a user session or profile API key (not a setup-only agent credential):
-   ```bash
-   qa-army prs settings --integration int_...
-   qa-army prs configure --integration int_... --request-key configure-pr-001 \
-     --input '{"enabled":true,"max_tests":3,"test_account_ids":[],"sandbox_confirmed":true}'
-   qa-army prs usage --workspace wsp_...
-   ```
-3. Attach saved Test Groups for regression on preview deploys (OWNER claim):
+1. Install the QA.army GitHub App and connect the repository in Project
+   Integrations. Start with GitHub. A new watch uses the first 10 eligible saved
+   Tests for Regression, or all eligible Tests if fewer exist. QA.army freezes
+   this selection for the PR commit.
+2. Dynamic tests are enabled by default for new setup. Execution still requires
+   an eligible isolated preview and available Workspace Runs. Use `qa-army prs
+   settings --integration int_...` and `qa-army prs usage --workspace wsp_...`
+   with an authorized user session or profile API key. Use `prs configure` only
+   to make an explicit owner settings change.
+3. Read an existing watch before changing it. Omit `test_group_ids` to preserve
+   its current selection. Send the full list only to change selected Groups.
    ```bash
    qa-army prs watch --integration int_...
    qa-army prs watch-update --integration int_... --input \
-     '{"repository_id":"<github-repo-id>","test_group_ids":["tgr_..."],"enabled":true}'
+     '{"repository_id":"<github-repo-id>","enabled":true}'
    ```
-4. Open a PR with a Vercel preview. Wait for the `QA.army` check. Do not invent
-   `qa-army pr run-dynamic` or `qa-army ci`; those are capability requests.
+4. Open a PR and track its matching preview in the QA.army comment. If the
+   comment asks you to connect or reconnect Vercel, follow its link to Project
+   Integrations. `qa-army pr run-dynamic` and `qa-army ci` remain capability
+   requests.
 
 ### Read results
 

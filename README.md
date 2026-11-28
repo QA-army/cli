@@ -73,21 +73,33 @@ Use a user session or profile API key; claimed WorkOS credentials cannot registe
 
 ### Per-PR dynamic and regression runs
 
-QA.army runs **dynamic tests** and **regression tests** on qualifying pull requests with a matching Vercel preview when the QA.army GitHub App is installed, the Project's integration is connected, and both suites are configured. Proven live on [QA-army/landing-marketing#37](https://github.com/QA-army/landing-marketing/pull/37) and [#38](https://github.com/QA-army/landing-marketing/pull/38): the App posted a `QA.army` check against the Vercel preview URL for the PR head revision, reported both suites as `PASSED (COMPLETE_EXECUTION)`, and linked dashboard verification `prv_...` plus individual Run attempts. Success requires complete passing Runs, finalized evidence, and confirmed cleanup for both suites. No applicable tests is not a passing Run.
+The GitHub-first steps below apply when Project Integrations offers **Start PR testing**.
+
+Connect the GitHub repository in Project Integrations to start PR testing. A
+new GitHub-first watch enables **Dynamic tests** and selects up to the first
+10 eligible saved Tests for **Regression**. QA.army freezes the Regression
+selection for the PR commit and preserves existing settings.
+
+The GitHub App updates one PR comment as it waits for a matching preview, runs
+the suites, and publishes the result. For a verified preview that requires access,
+follow **Connect Vercel** or **Reconnect Vercel** from the comment to Project
+Integrations. The **QA.army** check links the matching verification and Run
+evidence. For an example of both suites passing with finalized evidence and
+confirmed cleanup, see the checks on [QA-army/landing-marketing#37](https://github.com/QA-army/landing-marketing/pull/37)
+and [#38](https://github.com/QA-army/landing-marketing/pull/38).
 
 Those per-PR Runs are **server-owned**. They are not started by a repository GitHub Actions workflow calling the CLI. Landing-marketing's `validate` workflow only runs marketing/package checks; the `QA.army` check comes from the GitHub App ([qa-army](https://github.com/apps/qa-army)).
 
-Use the CLI to configure and read that live path:
+Use the CLI to inspect PR testing and change existing settings.
 
 ```sh
-# Dynamic PR Tests — owner/user session or profile API key
+# Inspect Dynamic PR Tests
 qa-army prs settings --integration int_...
-qa-army prs configure --integration int_... --request-key configure-pr-001 --input '{"enabled":true,"max_tests":3,"test_account_ids":[],"sandbox_confirmed":true}'
 qa-army prs usage --workspace wsp_...
 
-# Regression via deployment watch (saved Test Groups on preview deploys)
+# Preserve the existing Regression selection by omitting Test Groups
 qa-army prs watch --integration int_...
-qa-army prs watch-update --integration int_... --input '{"repository_id":"123456789","test_group_ids":["tgr_00000000000000000000000000000001"],"enabled":true}'
+qa-army prs watch-update --integration int_... --input '{"repository_id":"123456789","enabled":true}'
 
 # Read a PR verification after the App posts the check
 qa-army prs list --project prj_...
@@ -103,7 +115,10 @@ qa-army prs promote --verification prv_... --test tst_... --group tgr_... --requ
 
 A governed claimed WorkOS agent can use `prs list`, `prs get`, and explicit `prs rerun` within the claiming user's authorized Workspace. Dynamic settings, configuration, usage, cancellation, and promotion require a supported user session or profile credential. Deployment-watch updates require a claiming user who is a current Workspace OWNER. The server retains preview qualification, current-revision checks, idempotency, and Run limits.
 
-Enable dynamic tests only after configuring the matching Vercel Project and confirming sandbox safety. Planning is included; each completed generated Test consumes one shared Workspace Run. `prs rerun` may consume up to three new Runs. Do not automatically rerun ambiguous mutations.
+Use `prs configure` for deliberate owner changes to Dynamic settings. Read the
+current values first and preserve fields you do not intend to change.
+
+Dynamic Run execution requires an eligible isolated preview and available Workspace Runs. Planning is included. Each completed generated Test consumes one shared Workspace Run. `prs rerun` may consume up to three new Runs. Reconcile an uncertain mutation before deciding whether to request another attempt.
 
 There is no `qa-army pr run-dynamic` or `qa-army ci` command (`REQUEST_CAPABILITY`). To run a saved Test yourself from CI or an agent, use the existing cloud path:
 
@@ -194,30 +209,32 @@ before retrying; keep the same selection and request key. Preparation failures
 attempt to cancel known READY children before any start; inspect cancellation
 receipts and explicitly cancel any remaining unused READY Runs. Never replace the selection with a fresh list on retry.
 
-## Deployment watch Test Groups
+## Deployment watch Regression selection
 
-Deployment watch selects the saved Test Groups that feed **regression** on
-preview deployments in the live per-PR path above. Use
-`qa-army prs watch --integration int_...` or MCP
-`prs.watch({integration_id})` to read an existing connected GitHub deployment
-watch. Update its full selection with `qa-army prs watch-update --integration
-int_... --input JSON` or `prs.watch_update({integration_id, ...body})`:
+Use `qa-army prs watch --integration int_...` or MCP
+`prs.watch({integration_id})` to read the watch. Save with
+`qa-army prs watch-update --integration int_... --input JSON` or MCP
+`prs.watch_update({integration_id, ...body})`.
 
 ```json
-{"repository_id":"123456789","test_group_ids":["tgr_00000000000000000000000000000001"],"enabled":true}
+{"repository_id":"123456789","enabled":true}
 ```
 
-Use the repository ID and actual Group IDs returned by the API. Read first and
-include every Group you intend to keep; this replaces the selection, with no
-hidden merge. At most 50 unique same-Project Groups are allowed; an enabled
-watch needs at least one. The same claimed WorkOS identity can manage the watch
-when its claiming user is a current Workspace OWNER. It cannot create a watch,
-change its repository, reconnect GitHub, or grant provider consent. Profile API
-keys and provisional setup credentials do not authorize these watch operations.
+For a new GitHub watch, omitting `test_group_ids` uses the first 10 eligible
+saved Tests in the Project's existing order, or all eligible Tests if fewer
+exist. QA.army freezes the selection for the PR commit. On an existing watch,
+omit the field to keep the saved selection. If you want to change the selected
+Groups, send the complete list of up to 50 unique same-Project Group IDs. A
+nonempty list is required when explicitly setting Groups on an enabled watch.
 
-The receipt contains `deployment_watch`, including its new `version`. PUT has
-no `If-Match` or idempotency-key contract: after an uncertain response, read back
-and reconcile rather than retrying blindly. Changes affect subsequent matching
-deployments; they do not start a manual Run or establish a passing PR check.
-Keep unrelated selected Groups and integration settings intact. Inspect the
-canonical exact-head Runs and screenshots after the next qualified deployment.
+A claimed WorkOS agent whose user is a current Workspace Owner can read and
+update the existing connected repository watch. Set up a new watch or change
+its repository in Project Integrations. Profile API keys and provisional setup
+credentials do not authorize these watch operations. An agent cannot grant
+provider consent.
+
+The `deployment_watch` receipt includes its `version` and, on supporting
+servers, `regression_selection` (`FIRST_SAVED_TESTS` or `TEST_GROUPS`). Read back
+after an uncertain PUT before attempting another write. Keep the existing
+numeric repository ID as a string. Saving the watch configures future qualified
+deployments. Verify coverage from the current commit's check, Runs, and evidence.

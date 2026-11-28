@@ -44,35 +44,31 @@ Use `qa-army memories list --project prj_...` to read scoped knowledge. `create`
 
 Use an authenticated user session or profile API key. Setup-only WorkOS agent credentials do not authorize memory management. Treat observations as historical evidence, requirements as intended behavior, and document imports as proposals requiring review. Never store credentials. Memory usage does not establish correctness or prove improvement.
 
-## Per-PR dynamic and regression runs (live)
+## Per-PR dynamic and regression runs
 
-The QA.army GitHub App posts a `QA.army` check on pull requests. It runs
-**dynamic tests** (changed-behavior plan) and **regression tests** (deployment-watch
-Test Groups) against the preview URL for the PR head revision. Both suites must
-complete with passing Runs, finalized evidence, and confirmed cleanup. No
-applicable tests is not a pass. Proven on QA-army/landing-marketing PRs #37 and
-#38. The App owns execution; there is no repository workflow that calls
-`pr run-dynamic` (that name remains `[request capability]`).
+The QA.army GitHub App owns the `QA.army` check and updates one PR comment for
+the current commit. Read its Regression and Dynamic results, finalized
+evidence, and cleanup receipts before reporting a pass.
 
 ### Configure
 
-1. Install the QA.army GitHub App on the repository and connect the Project's
-   GitHub + Vercel integration in the product UI.
-2. Enable dynamic tests with a user session or profile API key:
-   `qa-army prs settings --integration int_...`, then
-   `qa-army prs configure --integration int_... --request-key configure-pr-001 --input '{"enabled":true,"max_tests":3,"test_account_ids":[],"sandbox_confirmed":true'}`.
-3. Point regression at saved Groups:
-   `qa-army prs watch --integration int_...` then
-   `qa-army prs watch-update --integration int_... --input JSON` with
-   `repository_id`, `test_group_ids`, and `enabled`.
-4. Confirm sandbox safety before enabling. Planning is included; completed
-   generated Tests and regression Runs consume the shared Workspace Run
-   allowance. Free is $0 with 10 tests total and 100 Runs total, no card and no
-   renewal. For more capacity, Upgrade or Get started.
+1. Connect the GitHub repository in Project Integrations. A new watch uses the
+   first 10 eligible saved Tests in the Project's existing order. If fewer exist,
+   QA.army selects all eligible Tests. The selection is frozen for the PR commit.
+2. New onboarding enables Dynamic tests by default. QA.army still checks preview
+   isolation and shared Workspace Run allowance. Use `prs settings` to inspect
+   saved settings and `prs configure` only for an explicit owner change.
+3. Read the existing watch with `qa-army prs watch --integration int_...`. For
+   `prs watch-update --integration int_... --input JSON`, send `repository_id`
+   and `enabled`. Omit `test_group_ids` to preserve the selection. Send an
+   explicit complete list to change selected Groups.
+4. Track the matching preview in the App comment. An authorized user completes
+   Vercel setup in Project Integrations if the comment prompts them to connect
+   or reconnect.
 
 Configuration, usage, cancel, and promote require a supported user session or
-profile credential. Restricted agent setup credentials cannot manage them.
-Deployment-watch updates need a claiming user who is a current Workspace OWNER.
+profile credential. A claimed WorkOS agent can update an existing connected
+watch when the claiming user is a current Workspace Owner.
 
 ### Read
 
