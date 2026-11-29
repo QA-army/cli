@@ -1,6 +1,10 @@
 # CLI — developer experience
 
-**Be a doer.** Inspect, implement, test, review, merge, deploy or publish when needed, and verify the requested outcome. Fix failures and continue until delivered or concretely blocked; a plan, PR, or green build alone is not completion.
+## End-to-end engineering ownership
+
+- Own the change from acceptance criteria and QA.army E2E coverage through implementation, review, merge, release, and live verification. Coordinate with the designated reviewers and release owner, and follow through until the outcome is verified. Fix and rerun failed checks within scope. Report any blocker and keep the work open.
+- The QA.army check is the final, mandatory gate for every engineering PR. Require a genuine passing result for the exact PR head and its matching candidate artifact, alongside all other required CI. A missing, skipped, pending, stale, or failed result blocks merge and release. Never bypass the QA.army check or substitute another check for it.
+- Call engineering work finished only after the PR is merged, the intended changes are live in production or the intended release channel, and the affected journey is verified against the live revision. Record the merged PR, the deployment or publication, and the QA.army evidence.
 
 If an ancestor contains `.qa-army-workspace`, read its `AGENTS.md` first. Otherwise, this repo stands alone.
 
