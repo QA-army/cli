@@ -1,5 +1,11 @@
 # AGENTS.md — `QA-army/cli`
 
+## End-to-end engineering ownership
+
+- Own the change from acceptance criteria and QA.army E2E coverage through implementation, review, merge, release, and live verification. Coordinate with the designated reviewers and release owner, and follow through until the outcome is verified. Fix and rerun failed checks within scope. Report any blocker and keep the work open.
+- The QA.army check is the final, mandatory gate for every engineering PR. Require a genuine passing result for the exact PR head and its matching candidate artifact, alongside all other required CI. A missing, skipped, pending, stale, or failed result blocks merge and release. Never bypass the QA.army check or substitute another check for it.
+- Call engineering work finished only after the PR is merged, the intended changes are live in production or the intended release channel, and the affected journey is verified against the live revision. Record the merged PR, the deployment or publication, and the QA.army evidence.
+
 Operating contract for coding agents and maintainers working in `QA-army/cli` (built by [Perirun](https://perirun.com) for [QA.army](https://www.qa.army/)). Read [SOUL.md](SOUL.md) first.
 
 ## Scope and role in the stack
