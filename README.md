@@ -1,6 +1,6 @@
 # QA.army CLI
 
-`qa-army` (also `qa`) creates durable Tests, runs them in QA.army, and returns JSON receipts. Requires Node.js 22+; MIT licensed.
+`qa-army` (also `qa`) is the lightweight command-line control plane for [QA.army](https://www.qa.army/) (built by [Perirun](https://perirun.com)): author durable plain-language Web and Mobile Tests, run PR and manual checks, and inspect verifiable JSON Run receipts. Requires Node.js 22+; MIT licensed.
 
 ## Start
 
@@ -11,13 +11,24 @@ qa-army status --json
 qa-army capabilities
 ```
 
-Author typed steps with an enabled assertion using the [Test example](examples/signup.test.json) and [test-writing skill](https://qa.army/skill.md):
+Working from Claude Code, Codex, Cursor, or GitHub Copilot? Install the companion skills repository first (`gh skill install QA-army/skills` or [QA-army/skills](https://github.com/QA-army/skills)), then author typed steps with an enabled assertion using the [Test example](examples/signup.test.json) and [test-writing skill](https://qa.army/skill.md):
 
 ```sh
 qa-army setup --app-url https://example.com --project-name Example --input "$(cat test.json)"
 ```
 
 `setup` creates or reuses the selected Workspace/Project/Test, starts **one Run**, prints its live URL, and waits for the result. Use `--workspace wsp_...` when the target is ambiguous. Credentials belong in the native keyring or governed runtime injection, never Test text or command arguments.
+
+## Where `cli` fits in the QA.army & Perirun stack
+
+`QA-army/cli` stays a fast, standalone zero-browser package (`@napi-rs/keyring` only) so CI jobs and coding-agent sandboxes can install it in seconds without pulling worker or browser runtimes:
+
+| Target | Surface | Role of `qa-army` CLI | Status |
+| --- | --- | --- | --- |
+| **Rung 1–3 — QA.army Cloud** | `https://api.qa.army` ([www.qa.army](https://www.qa.army/pricing)) | Default target today. `$0` Free plan includes **10 saved Tests + 100 one-time Runs** (no card); paid tiers (`$39/mo` Starter, `$149/mo` Pro, `$499/mo` Dedicated) add shared monthly Run pools, PR gates, and human-reviewed draft fix PRs (rollout). | **Available** |
+| **Rung 0 — Self-Hosted MIT** | [`QA-army/qa.army`](https://github.com/QA-army/qa.army) (`localhost`) | Same canonical OpenAPI Test/Run/Receipt contract against a local MIT `qa.army` server (`Temporal` + `PGlite`/Postgres + `e2e`/`Midscene` + `odr`), without sending cloud WorkOS credentials off canonical HTTPS origins. | **Planned (`v0.1` bootstrap)** |
+| **Standalone `$0` Device Routing** | [`QA-army/open-device-router`](https://github.com/QA-army/open-device-router) (`odr`) | Direct `$0` iOS Simulator, Android emulator, and free-tier device-cloud sessions (`odr.receipt/v1`). `qa-army` manages Tests and Runs; `odr` routes raw device sessions. | **Available (`odr` repo)** |
+| **Rung 4 — Sovereign Edge** | [Perirun (`perirun.com`)](https://perirun.com) | Sealed private-VPC or on-prem verification perimeter speaking the canonical QA.army API (`0` bytes leave the boundary). | **Talk to us** |
 
 ## Develop
 
@@ -26,7 +37,7 @@ npm ci
 npm run validate
 ```
 
-Packaging changes also require `npm run verify:public`. Keep Linux, macOS, and Windows CI green. Read [AGENTS.md](AGENTS.md), the [capability map](docs/CAPABILITIES.md), and [surface map](docs/REPOSITORY_PARITY.md). Unsupported operations return `REQUEST_CAPABILITY`, never a fabricated success.
+Packaging changes also require `npm run verify:public`. Keep Linux, macOS, and Windows CI green. Read [SOUL.md](SOUL.md), [AGENTS.md](AGENTS.md), the [capability map](docs/CAPABILITIES.md), and [surface map](docs/REPOSITORY_PARITY.md). Unsupported operations return `REQUEST_CAPABILITY`, never a fabricated success.
 
 Codex: open this repo folder as the project and select Worktree from `main`. `.codex/environments/environment.toml` provides setup, cleanup, and actions; dependency installation is explicit.
 
