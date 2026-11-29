@@ -1,5 +1,7 @@
 # QA.army CLI capability map
 
+Check the Workspace’s current allowance before requesting paid execution or retries. The [Plans and Usage guide](https://docs.qa.army/account/plans-and-usage) explains the planned 1/2/5 Run wallet and rollout terms.
+
 Use `qa-army capabilities --json` as the runtime authority. This reference
 explains the intended mapping.
 
