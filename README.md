@@ -184,6 +184,12 @@ and size (up to 128 MiB), and returns a receipt without the signed URL. On failu
 the created file is emptied. It never forwards the Product bearer to storage.
 A completed Run without the required screenshots is not an accepted journey.
 
+### Project Run batches
+
+`qa-army run-batches create --project <project> --group <group> --request-key <key>` submits the enabled Tests in one saved Group. Omit `--group` to select every enabled Test in the Project. Read the returned batch again using `qa-army run-batches get --project <project> --batch <batch>`. To stop it, use `cancel` with the same Project and batch IDs plus a request key. To retry an eligible member, use `retry` with those IDs, `--member <member>` and a request key.
+
+Reuse one request key if the response to the same mutation is lost. Use a new key for a new batch or retry. The response contains frozen Test revisions, member attempts, canonical Run IDs and individual statuses. Read each Run for evidence. A completed batch can include failed Tests. Hosted batch release validation is pending.
+
 ### Explicit Group Run selection
 
 Read Group and Test metadata first, then freeze 1–20 unique enabled Tests as
