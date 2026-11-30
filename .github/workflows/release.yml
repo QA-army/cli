@@ -1,0 +1,44 @@
+name: Publish a verified CLI release to npm
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published GitHub release tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.repository == 'QA-army/cli' && github.ref == 'refs/heads/main'
+    environment: npm-release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+      - name: Verify the registered artifact against its merged PR and QA.army check
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          QA_ARMY_NPM_REGISTRATION: ${{ vars.QA_ARMY_NPM_REGISTRATION }}
+        run: node scripts/prepare-npm-release.mjs
+      - name: Publish the verified GitHub release bytes with OIDC
+        if: steps.release.outputs.publish == 'true'
+        env:
+          RELEASE_ARCHIVE: ${{ steps.release.outputs.archive }}
+          NODE_AUTH_TOKEN: ""
+          NPM_TOKEN: ""
+        run: npm publish --registry https://registry.npmjs.org --access public --provenance --ignore-scripts "$RELEASE_ARCHIVE"
