@@ -4,7 +4,7 @@ export const QA_ARMY_API_KEY_ACCOUNT = "profile-api-key";
 
 export interface CredentialStoreLocation {
   readonly service: typeof QA_ARMY_CREDENTIAL_SERVICE;
-  readonly account: typeof QA_ARMY_API_KEY_ACCOUNT;
+  readonly account: string;
 }
 
 export interface ApiKeyCredentialStore {
@@ -23,12 +23,13 @@ export interface NativeKeyringEntry {
 export type NativeKeyringEntryFactory = () => Promise<NativeKeyringEntry>;
 
 export class NativeApiKeyCredentialStore implements ApiKeyCredentialStore {
-  readonly location = {
-    service: QA_ARMY_CREDENTIAL_SERVICE,
-    account: QA_ARMY_API_KEY_ACCOUNT,
-  } as const;
+  readonly location: CredentialStoreLocation;
+  private readonly entry: NativeKeyringEntryFactory;
 
-  constructor(private readonly entry: NativeKeyringEntryFactory = nativeEntry) {}
+  constructor(entry?: NativeKeyringEntryFactory, account: string = QA_ARMY_API_KEY_ACCOUNT) {
+    this.location = { service: QA_ARMY_CREDENTIAL_SERVICE, account };
+    this.entry = entry ?? (() => nativeEntry(account));
+  }
 
   async get(): Promise<string | undefined> {
     try {
@@ -61,7 +62,7 @@ export function validApiKey(value: string): boolean {
   return /^qa_live_[a-f0-9]{32}_[A-Za-z0-9_-]{43}$/.test(value);
 }
 
-async function nativeEntry(): Promise<NativeKeyringEntry> {
+async function nativeEntry(account: string): Promise<NativeKeyringEntry> {
   const { AsyncEntry } = await import("@napi-rs/keyring");
-  return new AsyncEntry(QA_ARMY_CREDENTIAL_SERVICE, QA_ARMY_API_KEY_ACCOUNT);
+  return new AsyncEntry(QA_ARMY_CREDENTIAL_SERVICE, account);
 }

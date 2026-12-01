@@ -95,7 +95,7 @@ export async function setupProject(
   const projects = (await Promise.all(projectWorkspaces.length > 0
     ? projectWorkspaces.map(async (workspace) => parseProjects(await api.operation(
         `/v1/workspaces/${encodeURIComponent(workspace.id)}/projects`,
-      )))
+      ), api.appOrigin))
     : [Promise.resolve([] as readonly ProjectReceipt[])])).flat();
   const matches = projects.filter((project) => project.type === "web" && canonicalAppUrl(project.targetLabel) === appUrl);
   if (matches.length > 1) throw new Error("Multiple QA.army Projects match this application URL; select one before continuing");
@@ -107,7 +107,7 @@ export async function setupProject(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/projects`, "POST",
       { name: projectName, description: null, type: "web", target: { url: appUrl } },
       undefined, stableKey("project", workspaceId, appUrl),
-    ));
+    ), api.appOrigin);
   }
   if (project.workspaceId !== workspaceId && (!projectReused || input.workspaceId)) {
     throw new Error("QA.army returned an inconsistent Project Workspace");
@@ -182,17 +182,17 @@ function parseCreatedWorkspace(value: unknown): { readonly id: string } {
   return { id: identifier(record(record(value).workspace).id, "wsp") };
 }
 
-function parseProjects(value: unknown): readonly ProjectReceipt[] {
+function parseProjects(value: unknown, appOrigin: string): readonly ProjectReceipt[] {
   const projects = record(value).projects;
   if (!Array.isArray(projects)) invalid("Project list");
-  return projects.map(parseProject);
+  return projects.map((project) => parseProject(project, appOrigin));
 }
 
-function parseCreatedProject(value: unknown): ProjectReceipt {
-  return parseProject(record(value).project);
+function parseCreatedProject(value: unknown, appOrigin: string): ProjectReceipt {
+  return parseProject(record(value).project, appOrigin);
 }
 
-function parseProject(value: unknown): ProjectReceipt {
+function parseProject(value: unknown, appOrigin: string): ProjectReceipt {
   const project = record(value);
   const type = project.type;
   if (type !== "web" && type !== "mobile") invalid("Project");
@@ -201,7 +201,7 @@ function parseProject(value: unknown): ProjectReceipt {
   try { parsedDashboard = new URL(dashboardUrl); } catch { invalid("Project"); }
   const id = identifier(project.id, "prj");
   if (
-    parsedDashboard.origin !== "https://app.qa.army" || parsedDashboard.search || parsedDashboard.hash ||
+    parsedDashboard.origin !== appOrigin || parsedDashboard.search || parsedDashboard.hash ||
     !parsedDashboard.pathname.endsWith(`/projects/${id}/tests`)
   ) invalid("Project");
   return {
