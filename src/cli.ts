@@ -156,12 +156,16 @@ export async function runCli(
     }
     if (command[0] === "auth" && command[1] === "agent-register") {
       const options = readFlags(command.slice(2));
-      onlyFlags(options, ["--email"]);
+      onlyFlags(options, ["--email", "--print-link", "--open"]);
+      const printLink = booleanFlag(options, "--print-link", false);
+      const openBrowser = booleanFlag(options, "--open", true);
       const productApiBaseUrl = agentApiOrigin(apiUrl(environment));
       const authCommand = agentAuth ?? new WorkosAgentAuthCommand(undefined, undefined, undefined, undefined, request);
       const result = await authCommand.registerAndClaim({
         loginHint: required(options, "--email"),
         productApiBaseUrl,
+        printLink,
+        openBrowser,
         onAwaitingUserCode: (receipt) => io.out(JSON.stringify(receipt, null, 2)),
       });
       io.out(JSON.stringify(result, null, 2));
@@ -526,7 +530,7 @@ function helpText(subject: readonly string[]): string {
     builds: "Usage: qa-army builds <list|reserve|complete> [--project prj_...] [--input JSON --request-key KEY] [--build nbd_...]",
     prs: "Usage: qa-army prs <approval-links|list|get|cancel|rerun|promote|settings|configure|usage|watch|watch-update> --project prj_... | --verification prv_... | --integration int_... | --workspace wsp_... [--input JSON] [--test tst_... --group tgr_...] [--request-key KEY]. approval-links reads QA-observed PR review links and evidence, not approval or merge readiness. The QA.army GitHub App runs dynamic and regression suites on qualifying pull requests and posts the QA.army check; configure/list/get manage dynamic verification, and watch/watch-update manage an existing GitHub deployment watch for regression Groups. Reruns may consume up to three new Runs; planning is included.",
     memories: "Usage: qa-army memories <questions|answer|list|create|update|approve|reject|archive|clear|settings|graph|summary|import|history> --project prj_... [--input JSON] [--memory mem_... --version N]",
-    auth: "Usage: qa-army auth <agent-register|status|logout> [options]",
+    auth: "Usage: qa-army auth <agent-register|status|logout> [options]\n  agent-register --email <login email> [--print-link true] [--open false]\n    --print-link true  include the full claim link in each receipt so you can send it (WorkOS treats it as non-secret)\n    --open false       do not open the claim link in the local browser\n    Expired 5-minute claim links are replaced with fresh ones (about 15 minutes in total).",
     setup: 'Usage: qa-army setup --app-url <url> --project-name <name> --input <SaveTestRequest-JSON> [--workspace wsp_...]',
     workspaces: "Usage: qa-army workspaces <list|create|get|update> [options]",
     projects: "Usage: qa-army projects <list|create|star|unstar|agent-email|agent-email-prepare> [options]",
@@ -552,6 +556,14 @@ function readFlags(args: readonly string[]): ReadonlyMap<string, string> {
     result.set(name, value);
   }
   return result;
+}
+
+function booleanFlag(flags: ReadonlyMap<string, string>, name: string, fallback: boolean): boolean {
+  const value = flags.get(name);
+  if (value === undefined) return fallback;
+  if (value === "true") return true;
+  if (value === "false") return false;
+  throw new Error(`${name} must be true or false`);
 }
 
 function onlyFlags(flags: ReadonlyMap<string, string>, allowed: readonly string[]) {

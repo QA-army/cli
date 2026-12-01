@@ -21,6 +21,10 @@ export interface AgentAuthAwaitingUserCode {
   readonly verification_uri_origin: "https://app.qa.army";
   readonly verification_uri_path: "/auth/agent/claim";
   readonly expires_at: string;
+  /** Full claim link; present only when the caller opted in with printLink (WorkOS treats it as non-secret). */
+  readonly verification_uri?: string;
+  /** 1 for the first link; increases each time an expired attempt is replaced with a fresh link. */
+  readonly attempt?: number;
 }
 
 export interface AgentAuthReceipt {
@@ -37,8 +41,15 @@ export interface AgentAuthCommand {
     readonly loginHint: string;
     readonly productApiBaseUrl: string;
     readonly onAwaitingUserCode: (receipt: AgentAuthAwaitingUserCode) => void;
+    /** Include the full claim link in each awaiting receipt so a remote agent can send it. Default false. */
+    readonly printLink?: boolean;
+    /** Open the claim link in the local default browser. Default true. */
+    readonly openBrowser?: boolean;
   }): Promise<AgentAuthReceipt>;
 }
+
+/** Fresh links replace an expired attempt while waiting for the code (WorkOS attempts last ~5 minutes). */
+export const MAX_CLAIM_ATTEMPT_RENEWALS = 2;
 
 export interface SecretUserCodeReader {
   read(): Promise<string>;
@@ -71,16 +82,33 @@ export class WorkosAgentAuthCommand implements AgentAuthCommand {
     private readonly request: typeof fetch = fetch,
   ) {}
 
+  private renewExpiredAttempts(
+    registration: AgentRegistration,
+    printLink: boolean,
+    onAwaitingUserCode: (receipt: AgentAuthAwaitingUserCode) => void,
+  ) {
+    return scheduleRenewals(this.workos, registration, printLink, onAwaitingUserCode);
+  }
+
   async registerAndClaim(input: {
     readonly loginHint: string;
     readonly productApiBaseUrl: string;
     readonly onAwaitingUserCode: (receipt: AgentAuthAwaitingUserCode) => void;
+    readonly printLink?: boolean;
+    readonly openBrowser?: boolean;
   }): Promise<AgentAuthReceipt> {
     const productApiBaseUrl = validatedProductApiBaseUrl(input.productApiBaseUrl);
     const registration = await this.workos.register(input.loginHint);
-    await this.opener.open(registration.verificationUri);
-    input.onAwaitingUserCode(awaitingReceipt(registration));
-    const userCode = await this.codeReader.read();
+    const printLink = input.printLink === true;
+    if (input.openBrowser !== false) await this.opener.open(registration.verificationUri);
+    input.onAwaitingUserCode(awaitingReceipt(registration, registration.verificationUri, registration.verificationExpiresAt, 1, printLink));
+    const renewal = this.renewExpiredAttempts(registration, printLink, input.onAwaitingUserCode);
+    let userCode: string;
+    try {
+      userCode = await this.codeReader.read();
+    } finally {
+      renewal.stop();
+    }
     if (!userCodePattern.test(userCode)) throw new Error("The one-time user code is invalid or expired");
 
     // Claim completion is deliberately called exactly once. A transport failure
@@ -99,6 +127,44 @@ export class WorkosAgentAuthCommand implements AgentAuthCommand {
       credential_store: this.store.location,
     };
   }
+}
+
+/**
+ * While the user code is awaited, replace each expired claim attempt with a fresh link for the
+ * same claim token (up to MAX_CLAIM_ATTEMPT_RENEWALS times and never past the claim expiry), so a
+ * human approving through a relay gets about 15 minutes instead of 5. Renewal failures are
+ * reported by omission: the previous receipt simply expires.
+ */
+function scheduleRenewals(
+  workos: AgentRegistrationProtocol,
+  registration: AgentRegistration,
+  printLink: boolean,
+  onAwaitingUserCode: (receipt: AgentAuthAwaitingUserCode) => void,
+  now: () => number = Date.now,
+): { stop(): void } {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  const mint = workos.mintAttempt?.bind(workos);
+  const claimExpiry = Date.parse(registration.claimExpiresAt);
+  const schedule = (expiresAt: string, attempt: number) => {
+    if (stopped || !mint || attempt > MAX_CLAIM_ATTEMPT_RENEWALS + 1) return;
+    const due = Date.parse(expiresAt) + 1_000;
+    if (!Number.isFinite(due) || !(due < claimExpiry)) return;
+    timer = setTimeout(async () => {
+      if (stopped) return;
+      try {
+        const fresh = await mint(registration);
+        if (stopped) return;
+        onAwaitingUserCode(awaitingReceipt(registration, fresh.verificationUri, fresh.verificationExpiresAt, attempt, printLink));
+        schedule(fresh.verificationExpiresAt, attempt + 1);
+      } catch {
+        // Leave the expired attempt in place; the user can rerun agent-register.
+      }
+    }, Math.max(0, due - now()));
+    timer.unref?.();
+  };
+  schedule(registration.verificationExpiresAt, 2);
+  return { stop: () => { stopped = true; if (timer) clearTimeout(timer); } };
 }
 
 function validatedProductApiBaseUrl(value: string): "https://api.qa.army" {
@@ -232,14 +298,22 @@ function launchStdinOnly(command: string, args: readonly string[]): StdinOnlyChi
   return spawn(command, [...args], { stdio: ["pipe", "ignore", "ignore"] }) as unknown as StdinOnlyChildProcess;
 }
 
-function awaitingReceipt(registration: AgentRegistration): AgentAuthAwaitingUserCode {
-  const uri = validatedVerificationUri(registration.verificationUri);
+function awaitingReceipt(
+  registration: AgentRegistration,
+  verificationUri: string,
+  expiresAt: string,
+  attempt: number,
+  printLink: boolean,
+): AgentAuthAwaitingUserCode {
+  const uri = validatedVerificationUri(verificationUri);
   return {
     status: "AWAITING_USER_CODE",
     registration_id: registration.registrationId,
     verification_uri_origin: "https://app.qa.army",
     verification_uri_path: uri.pathname as "/auth/agent/claim",
-    expires_at: registration.verificationExpiresAt,
+    expires_at: expiresAt,
+    attempt,
+    ...(printLink ? { verification_uri: uri.toString() } : {}),
   };
 }
 

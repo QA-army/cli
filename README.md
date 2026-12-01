@@ -148,7 +148,11 @@ To revisit a saved set, select its date in Memory, use CLI `memories questions -
 ## Test management and credentials
 
 Group and Test management use the same claimed WorkOS agent identity as setup.
-Run `qa-army auth agent-register` once; the server binds that identity to the
+Run `qa-army auth agent-register --email <your QA.army login email>` once. Use the
+email of the account that will approve the claim; a different email fails the
+claim. For a remote approver, add `--print-link true --open false` and send the
+receipt's `verification_uri`; expired 5-minute links are replaced automatically
+for about 15 minutes. The server binds that identity to the
 claiming user's current Workspace membership. It can create/read/update Tests,
 manage Test Groups, and create/start/cancel Runs and inspect evidence. This does
 not grant Test deletion, Test Account secrets, billing, member administration or

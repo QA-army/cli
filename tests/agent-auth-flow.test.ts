@@ -94,6 +94,7 @@ describe("one-link manual-code agent authentication", () => {
       verification_uri_origin: "https://app.qa.army",
       verification_uri_path: "/auth/agent/claim",
       expires_at: "2026-09-08T17:30:00.000Z",
+      attempt: 1,
     }]);
     expect(result).toEqual({
       status: "AUTHENTICATED",

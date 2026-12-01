@@ -17,6 +17,14 @@ export interface AgentRegistration {
   readonly claimExpiresAt: string;
   readonly verificationUri: string;
   readonly verificationExpiresAt: string;
+  /** Canonical login hint, required by WorkOS to mint a fresh attempt for the same claim. */
+  readonly loginHint?: string;
+}
+
+/** A fresh, short-lived claim attempt for an existing registration's claim token. */
+export interface AgentClaimAttempt {
+  readonly verificationUri: string;
+  readonly verificationExpiresAt: string;
 }
 
 export interface ExchangedAgentToken {
@@ -29,6 +37,8 @@ export interface AgentRegistrationProtocol {
   completeClaim(registration: AgentRegistration, userCode: string): Promise<AgentCredential>;
   exchangeAssertion(assertion: string): Promise<ExchangedAgentToken>;
   refresh(refreshToken: string): Promise<AgentCredential>;
+  /** Mints a new claim attempt (link) while the registration's claim token is still valid. */
+  mintAttempt?(registration: AgentRegistration): Promise<AgentClaimAttempt>;
 }
 
 export type AgentRegistrationFailureCode =
@@ -61,7 +71,18 @@ export class WorkosAgentRegistrationClient implements AgentRegistrationProtocol 
       type: "service_auth",
       login_hint: email,
     }, "register");
-    return parseRegistration(payload);
+    return { ...parseRegistration(payload), loginHint: email };
+  }
+
+  async mintAttempt(registration: AgentRegistration): Promise<AgentClaimAttempt> {
+    const email = registration.loginHint ? canonicalEmail(registration.loginHint) : undefined;
+    if (!email || !claimTokenPattern.test(registration.claimToken)) throw new AgentRegistrationError("INVALID_INPUT", null);
+    const payload = await this.jsonRequest(`${WORKOS_AGENT_ISSUER}/agent/identity/claim`, {
+      type: "service_auth",
+      claim_token: registration.claimToken,
+      login_hint: email,
+    }, "register");
+    return parseAttempt(payload);
   }
 
   async completeClaim(registration: AgentRegistration, userCode: string): Promise<AgentCredential> {
@@ -147,6 +168,17 @@ function parseRegistration(value: unknown): AgentRegistration {
     verificationUri,
     verificationExpiresAt: attempt.expires_at,
   };
+}
+
+function parseAttempt(value: unknown): AgentClaimAttempt {
+  const body = record(value);
+  const attempt = record(body.attempt !== undefined ? body.attempt : record(body.claim).attempt);
+  if (typeof attempt.verification_uri !== "string" || !validTimestamp(attempt.expires_at)) {
+    throw new AgentRegistrationError("INVALID_RESPONSE", 200);
+  }
+  const verificationUri = validVerificationUri(attempt.verification_uri);
+  if (!verificationUri) throw new AgentRegistrationError("INVALID_RESPONSE", 200);
+  return { verificationUri, verificationExpiresAt: attempt.expires_at };
 }
 
 function parseCompletedCredential(value: unknown, expectedRegistrationId: string): AgentCredential {
