@@ -14,9 +14,10 @@ import { WorkosAgentAccessTokenProvider } from "./agent-access-token.js";
 import { WorkosAgentRegistrationClient, type AgentRegistrationProtocol } from "./workos-agent-registration.js";
 import { downloadEvidence } from "./evidence-download.js";
 import { runGroup, type GroupRunInput } from "./group-run.js";
+import { batchActions, projectRunBatch } from "./run-batch.js";
 import { setupProject } from "./setup.js";
 
-export const QA_ARMY_CLI_VERSION = "0.2.12";
+export const QA_ARMY_CLI_VERSION = "0.2.13";
 export const QA_ARMY_API_ORIGIN = "https://api.qa.army";
 export const CAPABILITY_REQUEST_EXIT_CODE = 2;
 
@@ -24,6 +25,7 @@ const runWorkspace = "/workspace";
 const capabilityRequestBase = "https://github.com/QA-army/cli/issues/new";
 
 const supportedCommands = [
+  ...batchActions.map((action) => "run-batches " + action),
   "prs approval-links", "prs list", "prs get", "prs cancel", "prs rerun", "prs promote", "prs settings", "prs configure", "prs usage", "prs watch", "prs watch-update",
   "auth agent-register", "auth agent-claim", "auth status", "auth logout", "status", "logout", "signout",
   "setup", "create test", "workspaces list", "workspaces create", "workspaces get",
@@ -53,6 +55,7 @@ const requestedCommands = [
 ] as const;
 
 const apiActions: Readonly<Record<string, readonly string[]>> = {
+  "run-batches": batchActions,
   prs: ["approval-links", "list", "get", "cancel", "rerun", "promote", "settings", "configure", "usage", "watch", "watch-update"],
   builds: ["list", "reserve", "complete"],
   memories: ["questions", "answer", "list", "create", "update", "approve", "reject", "archive", "delete", "clear", "settings", "graph", "summary", "import", "history"],
@@ -405,6 +408,29 @@ async function executeTestRun(api: VenkatApi, args: readonly string[], io: CliIo
 async function execute(api: VenkatApi, resource: string, action: string, flags: ReadonlyMap<string, string>) {
   const input = () => jsonObject(required(flags, "--input"));
   const version = () => positiveInteger(required(flags, "--version"), "--version");
+  if (resource === "run-batches") {
+    const projectId = rawId(flags, "--project", "prj");
+    if (action === "get") {
+      onlyFlags(flags, ["--project", "--batch"]);
+      return projectRunBatch(api, { action, projectId, batchId: rawId(flags, "--batch", "bat") });
+    }
+    const key = required(flags, "--request-key");
+    if (!/^[A-Za-z0-9_.:-]{8,128}$/.test(key)) throw new Error("--request-key must be 8-128 safe characters");
+    if (action === "create") {
+      onlyFlags(flags, ["--project", "--group", "--request-key"]);
+      const groupId = flags.has("--group") ? rawId(flags, "--group", "tgr") : undefined;
+      return projectRunBatch(api, { action, projectId, key, ...(groupId ? { groupId } : {}) });
+    }
+    const batchId = rawId(flags, "--batch", "bat");
+    if (action === "cancel") {
+      onlyFlags(flags, ["--project", "--batch", "--request-key"]);
+      return projectRunBatch(api, { action, projectId, batchId, key });
+    }
+    if (action === "retry") {
+      onlyFlags(flags, ["--project", "--batch", "--member", "--request-key"]);
+      return projectRunBatch(api, { action, projectId, batchId, key, memberId: rawId(flags, "--member", "btm") });
+    }
+  }
   if(resource==='prs'){
     if(action==='approval-links'){onlyFlags(flags,['--project']);return api.operation(`/v1/projects/${id(flags,'--project','prj')}/pr-approval-links`);}
     if(action==='watch'){onlyFlags(flags,['--integration']);return api.operation(`/v1/integrations/${id(flags,'--integration','int')}/deployment-watch`);}
@@ -566,6 +592,7 @@ function helpText(subject: readonly string[]): string {
     return `qa-army ${topic}\n\n[request capability] Recognized for parity, but not backed by a production QA.army API.\nRun: qa-army request capability "${topic}"`;
   }
   const detail: Record<string, string> = {
+    "run-batches": "Usage: qa-army run-batches <create|get|cancel|retry> --project prj_... [--group tgr_... on create] [--batch bat_...] [--member btm_... on retry] [--request-key KEY on mutations]. Reuse the key when repeating the same request after a lost response.",
     builds: "Usage: qa-army builds <list|reserve|complete> [--project prj_...] [--input JSON --request-key KEY] [--build nbd_...]",
     prs: "Usage: qa-army prs <approval-links|list|get|cancel|rerun|promote|settings|configure|usage|watch|watch-update> --project prj_... | --verification prv_... | --integration int_... | --workspace wsp_... [--input JSON] [--test tst_... --group tgr_...] [--request-key KEY]. approval-links reads QA-observed PR review links and evidence, not approval or merge readiness. The QA.army GitHub App runs dynamic and regression suites on qualifying pull requests and posts the QA.army check; configure/list/get manage dynamic verification, and watch/watch-update manage an existing GitHub deployment watch for regression Groups. Reruns may consume up to three new Runs; planning is included.",
     memories: "Usage: qa-army memories <questions|answer|list|create|update|approve|reject|archive|clear|settings|graph|summary|import|history> --project prj_... [--input JSON] [--memory mem_... --version N]",
@@ -582,7 +609,7 @@ function helpText(subject: readonly string[]): string {
     request: 'Usage: qa-army request capability "command or feature"',
   };
   if (subject[0] && detail[subject[0]]) return detail[subject[0]]!;
-  return `QA.army CLI ${QA_ARMY_CLI_VERSION}\n\nUsage: qa-army [options] <command>\n\nCommands:\n  auth           WorkOS agent registration and native credential lifecycle\n  status         Show safe authentication metadata\n  setup          Create/reuse a Project and Test, then run it to completion\n  workspaces     Manage Workspaces\n  projects       List, create, star, and unstar Projects\n  groups         Manage Test Groups\n  tests          Manage durable Tests and run them remotely\n  runs           List, create, start, wait for, inspect, and cancel Runs\n  prs            Read PR evidence links; manage deployment watch and dynamic verification\n  api-keys       Manage profile API keys using an injected user token\n  capabilities   Print supported and request-capability commands\n  docs [topic]   Print agent-friendly CLI documentation metadata\n  request capability <name>\n                 Produce a stable request receipt for a missing capability\n\nOptions:\n  -V, --version  Print version\n  -h, --help     Show help\n  --json         Accepted on all commands; successful command output is JSON\n\nProduction API: ${QA_ARMY_API_ORIGIN}/v1\nDocumentation: https://qa.army/cli`;
+  return `QA.army CLI ${QA_ARMY_CLI_VERSION}\n\nUsage: qa-army [options] <command>\n\nCommands:\n  auth           WorkOS agent registration and native credential lifecycle\n  status         Show safe authentication metadata\n  setup          Create/reuse a Project and Test, then run it to completion\n  workspaces     Manage Workspaces\n  projects       List, create, star, and unstar Projects\n  groups         Manage Test Groups\n  tests          Manage durable Tests and run them remotely\n  run-batches    Start and inspect saved Project flows, cancel a batch, or retry one member\n  runs           List, create, start, wait for, inspect, and cancel Runs\n  prs            Read PR evidence links; manage deployment watch and dynamic verification\n  api-keys       Manage profile API keys using an injected user token\n  capabilities   Print supported and request-capability commands\n  docs [topic]   Print agent-friendly CLI documentation metadata\n  request capability <name>\n                 Produce a stable request receipt for a missing capability\n\nOptions:\n  -V, --version  Print version\n  -h, --help     Show help\n  --json         Accepted on all commands; successful command output is JSON\n\nProduction API: ${QA_ARMY_API_ORIGIN}/v1\nDocumentation: https://qa.army/cli`;
 }
 
 function readFlags(args: readonly string[]): ReadonlyMap<string, string> {
@@ -607,15 +634,15 @@ function required(flags: ReadonlyMap<string, string>, name: string) {
   return value;
 }
 
-function rawId(flags: ReadonlyMap<string, string>, name: string, prefix: "wsp" | "prj" | "tgr" | "tst" | "run" | "key" | "mem" | "nbd" | "prv" | "int" | "evd") {
+function rawId(flags: ReadonlyMap<string, string>, name: string, prefix: "wsp" | "prj" | "tgr" | "tst" | "run" | "key" | "mem" | "nbd" | "prv" | "int" | "evd" | "bat" | "btm") {
   return validateId(required(flags, name), prefix, name);
 }
 
-function id(flags: ReadonlyMap<string, string>, name: string, prefix: "wsp" | "prj" | "tgr" | "tst" | "run" | "key" | "mem" | "nbd" | "prv" | "int" | "evd") {
+function id(flags: ReadonlyMap<string, string>, name: string, prefix: "wsp" | "prj" | "tgr" | "tst" | "run" | "key" | "mem" | "nbd" | "prv" | "int" | "evd" | "bat" | "btm") {
   return encodeURIComponent(rawId(flags, name, prefix));
 }
 
-function validateId(value: string, prefix: "wsp" | "prj" | "tgr" | "tst" | "run" | "key" | "mem" | "nbd" | "prv" | "int" | "evd", label: string) {
+function validateId(value: string, prefix: "wsp" | "prj" | "tgr" | "tst" | "run" | "key" | "mem" | "nbd" | "prv" | "int" | "evd" | "bat" | "btm", label: string) {
   if (!new RegExp(`^${prefix}_[a-f0-9]{32}$`).test(value)) throw new Error(`${label} is invalid`);
   return value;
 }
