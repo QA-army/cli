@@ -7,7 +7,8 @@ import {
   validApiKey,
 } from "./auth-store.js";
 import { WorkosAgentAuthCommand, type AgentAuthCommand, type PendingClaimCommand } from "./agent-auth-flow.js";
-import { NativeAgentCredentialStore, type AgentCredentialStore } from "./agent-auth-store.js";
+import { NativeAgentCredentialStore, agentIdentityAccount, type AgentCredentialStore } from "./agent-auth-store.js";
+import { NativePendingAgentClaimStore } from "./agent-pending-claim.js";
 import { WorkosAgentAccessTokenProvider } from "./agent-access-token.js";
 import { WorkosAgentRegistrationClient, type AgentRegistrationProtocol } from "./workos-agent-registration.js";
 import { downloadEvidence } from "./evidence-download.js";
@@ -78,7 +79,7 @@ export async function runCli(
   commandRuntime?: CommandRuntime,
   credentialStore: ApiKeyCredentialStore = new NativeApiKeyCredentialStore(),
   agentAuth?: AgentAuthCommand,
-  agentCredentialStore: AgentCredentialStore = new NativeAgentCredentialStore(),
+  agentCredentialStore: AgentCredentialStore = new NativeAgentCredentialStore(undefined, agentIdentityAccount(environment.QA_ARMY_PROFILE)),
   agentProtocol: AgentRegistrationProtocol = new WorkosAgentRegistrationClient(request),
   pendingClaim?: PendingClaimCommand,
 ): Promise<number> {
@@ -158,14 +159,14 @@ export async function runCli(
     if (command[0] === "auth" && command[1] === "agent-register" && command.includes("--print-link")) {
       const options = readFlags(command.slice(2).filter((value) => value !== "--print-link"));
       onlyFlags(options, ["--email"]);
-      const pendingCommand = pendingClaim ?? new WorkosAgentAuthCommand(undefined, undefined, undefined, undefined, request);
+      const pendingCommand = pendingClaim ?? profileAuthCommand(agentCredentialStore, request);
       io.out(JSON.stringify(await pendingCommand.start({ loginHint: required(options, "--email") }), null, 2));
       return 0;
     }
     if (command[0] === "auth" && command[1] === "agent-claim") {
       const options = readFlags(command.slice(2));
       onlyFlags(options, ["--new-link"]);
-      const pendingCommand = pendingClaim ?? new WorkosAgentAuthCommand(undefined, undefined, undefined, undefined, request);
+      const pendingCommand = pendingClaim ?? profileAuthCommand(agentCredentialStore, request);
       if (options.has("--new-link")) {
         if (options.get("--new-link") !== "true") throw new Error("--new-link accepts only true");
         io.out(JSON.stringify(await pendingCommand.newLink(), null, 2));
@@ -178,7 +179,7 @@ export async function runCli(
       const options = readFlags(command.slice(2));
       onlyFlags(options, ["--email"]);
       const productApiBaseUrl = agentApiOrigin(apiUrl(environment));
-      const authCommand = agentAuth ?? new WorkosAgentAuthCommand(undefined, undefined, undefined, undefined, request);
+      const authCommand = agentAuth ?? profileAuthCommand(agentCredentialStore, request);
       const result = await authCommand.registerAndClaim({
         loginHint: required(options, "--email"),
         productApiBaseUrl,
@@ -681,4 +682,9 @@ function requiredRunBinding(environment: Readonly<Record<string, string | undefi
   const value = environment.VENKAT_RUN_BINDING;
   if (!value || !/^bnd_[a-f0-9]{32}$/.test(value)) throw new Error("Run-scoped Browser binding is unavailable");
   return value;
+}
+
+function profileAuthCommand(store: AgentCredentialStore, request: typeof fetch): WorkosAgentAuthCommand {
+  return new WorkosAgentAuthCommand(undefined, store, undefined, undefined, request,
+    new NativePendingAgentClaimStore(store.location.account));
 }

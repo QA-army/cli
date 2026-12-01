@@ -265,3 +265,18 @@ describe("relayable claim link for remote, CI and sandboxed agents (AO-1, AO-4)"
     } finally { vi.useRealTimers(); }
   });
 });
+
+describe("one identity per keyring slot (AO-3)", () => {
+  it("refuses to register over an identity the slot already holds", async () => {
+    const f = fixture();
+    vi.mocked(f.store.get).mockResolvedValue({ registrationId, assertion, assertionExpiresAt: "2099-01-01T00:00:00.000Z",
+      refreshToken, refreshExpiresAt: "2099-01-01T00:00:00.000Z" });
+    const pending = { get: vi.fn(), set: vi.fn(), delete: vi.fn() };
+    const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.codeReader, f.opener, f.request, pending);
+    await expect(command.start({ loginHint: "person@example.com" })).rejects.toThrow("QA_ARMY_PROFILE");
+    await expect(command.registerAndClaim({ loginHint: "person@example.com", productApiBaseUrl: "https://api.qa.army",
+      onAwaitingUserCode: vi.fn() })).rejects.toThrow("already holds an agent identity");
+    expect(f.protocol.register).not.toHaveBeenCalled();
+  });
+});
+

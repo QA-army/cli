@@ -8,9 +8,19 @@ import {
 
 export const QA_ARMY_AGENT_IDENTITY_ACCOUNT = "agent-identity";
 
+/** One keyring slot per named profile (QA_ARMY_PROFILE), so a second agent identity on the
+ * same machine never shares or overwrites another's slot. No profile keeps the legacy slot. */
+export function agentIdentityAccount(profile?: string): string {
+  if (profile === undefined || profile === "") return QA_ARMY_AGENT_IDENTITY_ACCOUNT;
+  if (!/^[a-z0-9][a-z0-9_-]{0,47}$/.test(profile)) {
+    throw new Error("QA_ARMY_PROFILE must be 1-48 lowercase letters, digits, '-' or '_'");
+  }
+  return `${QA_ARMY_AGENT_IDENTITY_ACCOUNT}.${profile}`;
+}
+
 export interface AgentCredentialStoreLocation {
   readonly service: typeof QA_ARMY_CREDENTIAL_SERVICE;
-  readonly account: typeof QA_ARMY_AGENT_IDENTITY_ACCOUNT;
+  readonly account: string;
 }
 
 export interface AgentCredential {
@@ -30,12 +40,13 @@ export interface AgentCredentialStore {
 }
 
 export class NativeAgentCredentialStore implements AgentCredentialStore {
-  readonly location = {
-    service: QA_ARMY_CREDENTIAL_SERVICE,
-    account: QA_ARMY_AGENT_IDENTITY_ACCOUNT,
-  } as const;
+  readonly location: AgentCredentialStoreLocation;
+  private readonly entry: NativeKeyringEntryFactory;
 
-  constructor(private readonly entry: NativeKeyringEntryFactory = nativeAgentEntry) {}
+  constructor(entry?: NativeKeyringEntryFactory, account: string = QA_ARMY_AGENT_IDENTITY_ACCOUNT) {
+    this.location = { service: QA_ARMY_CREDENTIAL_SERVICE, account };
+    this.entry = entry ?? (() => nativeAgentEntry(account));
+  }
 
   withCredentialLock<T>(work: () => Promise<T>): Promise<T> { return withAgentCredentialLock(work); }
 
@@ -52,6 +63,10 @@ export class NativeAgentCredentialStore implements AgentCredentialStore {
 
   async set(credential: AgentCredential): Promise<void> {
     if (!validAgentCredential(credential)) throw new Error("WorkOS returned an invalid agent credential");
+    const existing = await this.get();
+    if (existing && existing.registrationId !== credential.registrationId) {
+      throw new Error(`Keyring slot ${this.location.account} already holds another agent identity; set QA_ARMY_PROFILE for a separate identity or run qa-army auth logout first`);
+    }
     try {
       await (await this.entry()).setPassword(JSON.stringify(credential), AbortSignal.timeout(5_000));
     } catch {
@@ -90,7 +105,7 @@ function validTimestamp(value: unknown): value is string {
   return typeof value === "string" && value.length <= 64 && !Number.isNaN(Date.parse(value));
 }
 
-async function nativeAgentEntry(): Promise<NativeKeyringEntry> {
+async function nativeAgentEntry(account: string): Promise<NativeKeyringEntry> {
   const { AsyncEntry } = await import("@napi-rs/keyring");
-  return new AsyncEntry(QA_ARMY_CREDENTIAL_SERVICE, QA_ARMY_AGENT_IDENTITY_ACCOUNT);
+  return new AsyncEntry(QA_ARMY_CREDENTIAL_SERVICE, account);
 }

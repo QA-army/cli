@@ -162,6 +162,12 @@ not grant Test deletion, Test Account secrets, billing, member administration or
 other owner-only operations. Never copy browser session credentials or put
 secrets in Test instructions.
 
+Each agent identity lives in its own native keyring slot (service `qa.army.cli`).
+The default slot is `agent-identity`; set `QA_ARMY_PROFILE=<name>` (lowercase
+letters, digits, `-`, `_`) to use `agent-identity.<name>` for a second agent or
+project on the same machine. Registration never overwrites a slot that already
+holds an identity; use another profile or `qa-army auth logout` first.
+
 `qa-army status --json` reports the selected credential source without printing
 its secret. Existing governed `QA_ARMY_API_KEY`, `QA_ARMY_ACCESS_TOKEN` /
 `VENKAT_ACCESS_TOKEN` injection and native profile keys remain supported; no

@@ -92,6 +92,7 @@ export class WorkosAgentAuthCommand implements AgentAuthCommand {
 
   /** Register, keep the claim token only in the native keyring, and return the full link. */
   async start(input: { readonly loginHint: string }): Promise<AgentAuthClaimLink> {
+    await this.assertSlotFree();
     const registration = await this.workos.register(input.loginHint);
     await this.pending.set({ registration, loginHint: input.loginHint.trim().toLowerCase() });
     return claimLink(registration);
@@ -129,6 +130,7 @@ export class WorkosAgentAuthCommand implements AgentAuthCommand {
     readonly onAwaitingUserCode: (receipt: AgentAuthAwaitingUserCode) => void;
   }): Promise<AgentAuthReceipt> {
     const productApiBaseUrl = validatedProductApiBaseUrl(input.productApiBaseUrl);
+    await this.assertSlotFree();
     const registration = await this.workos.register(input.loginHint);
     await this.opener.open(registration.verificationUri);
     input.onAwaitingUserCode(awaitingReceipt(registration));
@@ -136,6 +138,13 @@ export class WorkosAgentAuthCommand implements AgentAuthCommand {
     if (!userCodePattern.test(userCode)) throw new Error("The one-time user code is invalid or expired");
 
     return this.finish(registration, userCode, productApiBaseUrl);
+  }
+
+  /** Never register over an identity already held in this keyring slot (AO-3). */
+  private async assertSlotFree(): Promise<void> {
+    if (await this.store.get()) {
+      throw new Error(`Keyring slot ${this.store.location.account} already holds an agent identity; set QA_ARMY_PROFILE=<name> for a separate identity or run qa-army auth logout first`);
+    }
   }
 
   private async finish(registration: AgentRegistration, userCode: string, productApiBaseUrl: string): Promise<AgentAuthReceipt> {
