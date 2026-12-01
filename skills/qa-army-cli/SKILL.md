@@ -17,7 +17,12 @@ QA.army Projects, Tests, cloud Runs, and live per-PR verification.
 1. Run `qa-army status --json`.
 2. If no credential is available, follow `https://qa.army/auth.md` and run
    `qa-army auth agent-register --email <login-email>`. Give the user only the
-   claim link; read the one-time code from hidden stdin.
+   claim link; read the one-time code from hidden stdin. When the user is not at
+   this machine (remote, CI or sandboxed agent), run
+   `qa-army auth agent-register --email <login-email> --print-link`, send them the
+   printed `verification_uri`, then run `qa-army auth agent-claim` and pipe in the
+   code they relay. If `expires_at` passes first, `qa-army auth agent-claim
+   --new-link true` prints a fresh link for the same registration.
 3. Run `qa-army capabilities --json` before assuming an operation exists.
 4. Prefer `qa-army setup` for first-time Project/Test creation and
    `qa-army tests run --test tst_... --wait` for durable regression coverage.

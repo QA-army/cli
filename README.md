@@ -147,6 +147,13 @@ To revisit a saved set, select its date in Memory, use CLI `memories questions -
 
 ## Test management and credentials
 
+Remote, CI or sandboxed agents whose user is not at the machine run
+`qa-army auth agent-register --email you@example.com --print-link`, send the
+printed `verification_uri`, then run `qa-army auth agent-claim` and enter the
+relayed code on stdin. The claim attempt is short-lived (see `expires_at`);
+`qa-army auth agent-claim --new-link true` prints a fresh link for the same
+registration until `claim_expires_at`.
+
 Group and Test management use the same claimed WorkOS agent identity as setup.
 Run `qa-army auth agent-register` once; the server binds that identity to the
 claiming user's current Workspace membership. It can create/read/update Tests,

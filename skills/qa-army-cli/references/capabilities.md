@@ -7,7 +7,7 @@ explains the intended mapping.
 
 | Area | Commands |
 | --- | --- |
-| Identity | `auth agent-register`, `status`, `logout`, `signout` |
+| Identity | `auth agent-register [--print-link]`, `auth agent-claim [--new-link true]`, `status`, `logout`, `signout` |
 | First setup | `setup`, `create test` |
 | Workspaces | `list`, `create`, `get`, `update` |
 | Projects | `list`, `create`, `star`, `unstar` |

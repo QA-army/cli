@@ -11,6 +11,7 @@ import {
   type AgentRegistrationProtocol,
 } from "./workos-agent-registration.js";
 import { openLinuxDesktopPortal } from "./linux-desktop-portal.js";
+import { NativePendingAgentClaimStore, type PendingAgentClaimStore } from "./agent-pending-claim.js";
 
 const userCodePattern = /^[A-Z0-9]{4,8}(?:-[A-Z0-9]{4,8})?$/;
 const qaUserIdPattern = /^usr_[a-f0-9]{32}$/;
@@ -21,6 +22,17 @@ export interface AgentAuthAwaitingUserCode {
   readonly verification_uri_origin: "https://app.qa.army";
   readonly verification_uri_path: "/auth/agent/claim";
   readonly expires_at: string;
+}
+
+/** Relayable form: the full claim link for a remote, CI or sandboxed agent to send to the
+ * claiming person. The person signs in at the link and reads back a one-time code. */
+export interface AgentAuthClaimLink {
+  readonly status: "AWAITING_USER_CODE";
+  readonly registration_id: string;
+  readonly verification_uri: string;
+  readonly expires_at: string;
+  readonly claim_expires_at: string;
+  readonly next: string;
 }
 
 export interface AgentAuthReceipt {
@@ -38,6 +50,21 @@ export interface AgentAuthCommand {
     readonly productApiBaseUrl: string;
     readonly onAwaitingUserCode: (receipt: AgentAuthAwaitingUserCode) => void;
   }): Promise<AgentAuthReceipt>;
+}
+
+export interface PendingClaimStatus {
+  readonly registration_id: string;
+  readonly expires_at: string;
+  readonly claim_expires_at: string;
+  readonly link_expired: boolean;
+}
+
+export interface PendingClaimCommand {
+  start(input: { readonly loginHint: string }): Promise<AgentAuthClaimLink>;
+  pendingStatus?(): Promise<PendingClaimStatus | undefined>;
+  discardPending?(): Promise<boolean>;
+  newLink(): Promise<AgentAuthClaimLink>;
+  complete(input: { readonly productApiBaseUrl: string }): Promise<AgentAuthReceipt>;
 }
 
 export interface SecretUserCodeReader {
@@ -69,7 +96,65 @@ export class WorkosAgentAuthCommand implements AgentAuthCommand {
     private readonly codeReader: SecretUserCodeReader = new HiddenStdinUserCodeReader(),
     private readonly opener: VerificationUriOpener = new SystemVerificationUriOpener(),
     private readonly request: typeof fetch = fetch,
+    private readonly pending: PendingAgentClaimStore = new NativePendingAgentClaimStore(),
   ) {}
+
+  /** Register, keep the claim token only in the native keyring, and return the full link. */
+  async start(input: { readonly loginHint: string }): Promise<AgentAuthClaimLink> {
+    // A link may already have been sent: never orphan it. Reuse the live link, require
+    // --new-link once its attempt expired, and only register again after the registration ended.
+    const current = await this.pending.get();
+    if (current && Date.parse(current.registration.claimExpiresAt) > Date.now()) {
+      if (current.loginHint !== input.loginHint.trim().toLowerCase()) {
+        throw new Error("Another agent claim is pending for a different email; finish it with qa-army auth agent-claim or run qa-army auth logout first");
+      }
+      if (Date.parse(current.registration.verificationExpiresAt) > Date.now()) return claimLink(current.registration);
+      throw new Error("The pending claim link expired; run qa-army auth agent-claim --new-link true for a fresh link to the same registration");
+    }
+    if (current) await this.pending.delete();
+    const registration = await this.workos.register(input.loginHint);
+    await this.pending.set({ registration, loginHint: input.loginHint.trim().toLowerCase() });
+    return claimLink(registration);
+  }
+
+  async pendingStatus(): Promise<PendingClaimStatus | undefined> {
+    const current = await this.pending.get();
+    if (!current) return undefined;
+    return {
+      registration_id: current.registration.registrationId,
+      expires_at: current.registration.verificationExpiresAt,
+      claim_expires_at: current.registration.claimExpiresAt,
+      link_expired: Date.parse(current.registration.verificationExpiresAt) <= Date.now(),
+    };
+  }
+
+  discardPending(): Promise<boolean> { return this.pending.delete(); }
+
+  /** A fresh link for the same registration after the short claim attempt expired. */
+  async newLink(): Promise<AgentAuthClaimLink> {
+    const current = await this.pending.get();
+    if (!current) throw new Error("No pending agent claim; run qa-army auth agent-register --print-link first");
+    if (Date.parse(current.registration.claimExpiresAt) <= Date.now()) {
+      await this.pending.delete();
+      throw new Error("The agent registration expired; run qa-army auth agent-register --print-link again");
+    }
+    if (!this.workos.restartClaim) throw new Error("A new claim link is unavailable");
+    const registration = await this.workos.restartClaim(current.registration, current.loginHint);
+    await this.pending.set({ registration, loginHint: current.loginHint });
+    return claimLink(registration);
+  }
+
+  /** Read the relayed code once and finish the pending claim. Never replays completion. */
+  async complete(input: { readonly productApiBaseUrl: string }): Promise<AgentAuthReceipt> {
+    const productApiBaseUrl = validatedProductApiBaseUrl(input.productApiBaseUrl);
+    const current = await this.pending.get();
+    if (!current) throw new Error("No pending agent claim; run qa-army auth agent-register --print-link first");
+    const userCode = await this.codeReader.read();
+    if (!userCodePattern.test(userCode)) throw new Error("The one-time user code is invalid or expired");
+    // The claim token is one-use: drop it before completion so an ambiguous failure cannot replay.
+    await this.pending.delete();
+    return this.finish(current.registration, userCode, productApiBaseUrl);
+  }
 
   async registerAndClaim(input: {
     readonly loginHint: string;
@@ -83,6 +168,10 @@ export class WorkosAgentAuthCommand implements AgentAuthCommand {
     const userCode = await this.codeReader.read();
     if (!userCodePattern.test(userCode)) throw new Error("The one-time user code is invalid or expired");
 
+    return this.finish(registration, userCode, productApiBaseUrl);
+  }
+
+  private async finish(registration: AgentRegistration, userCode: string, productApiBaseUrl: string): Promise<AgentAuthReceipt> {
     // Claim completion is deliberately called exactly once. A transport failure
     // is ambiguous and requires a fresh registration instead of an automatic replay.
     const credential = await this.workos.completeClaim(registration, userCode);
@@ -230,6 +319,18 @@ async function runStdinScript(
 
 function launchStdinOnly(command: string, args: readonly string[]): StdinOnlyChildProcess {
   return spawn(command, [...args], { stdio: ["pipe", "ignore", "ignore"] }) as unknown as StdinOnlyChildProcess;
+}
+
+function claimLink(registration: AgentRegistration): AgentAuthClaimLink {
+  const uri = validatedVerificationUri(registration.verificationUri);
+  return {
+    status: "AWAITING_USER_CODE",
+    registration_id: registration.registrationId,
+    verification_uri: uri.toString(),
+    expires_at: registration.verificationExpiresAt,
+    claim_expires_at: registration.claimExpiresAt,
+    next: "Send verification_uri to the claiming person, then run: qa-army auth agent-claim (reads the code they relay from stdin). If expires_at passes first, run: qa-army auth agent-claim --new-link true",
+  };
 }
 
 function awaitingReceipt(registration: AgentRegistration): AgentAuthAwaitingUserCode {
