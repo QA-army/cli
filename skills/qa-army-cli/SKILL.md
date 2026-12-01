@@ -46,8 +46,10 @@ waiting and report the terminal receipt when it arrives.
   and both work with `qa-army setup` as well as Workspace, Project, Test, Run,
   and Group A integration/PR operations.
 - The same claimed WorkOS agent identity supports Test Group management, full
-  versioned Test updates and Run cancellation. No second credential is needed.
-  Test deletion and credential/admin operations remain outside that capability.
+  versioned Test updates, Test archive (soft and Workspace-scoped; the Test and
+  its history are kept) and Run cancellation. No second credential is needed.
+  Credential and admin operations remain outside that capability. Archive a
+  Test only when the user asked for it.
 - A claimed agent identity (or native keyring profile key) may be sent only to
   `https://api.qa.army`.
 - On `401`, let the CLI re-exchange once. On `403`, follow the returned

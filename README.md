@@ -157,9 +157,11 @@ registration until `claim_expires_at`.
 Group and Test management use the same claimed WorkOS agent identity as setup.
 Run `qa-army auth agent-register` once; the server binds that identity to the
 claiming user's current Workspace membership. It can create/read/update Tests,
-manage Test Groups, and create/start/cancel Runs and inspect evidence. This does
-not grant Test deletion, Test Account secrets, billing, member administration or
-other owner-only operations. Never copy browser session credentials or put
+manage Test Groups, archive Tests (`tests archive`: a soft archive scoped to the
+Workspace; the Test, steps and Run history are kept, and recovery goes through
+support), and create/start/cancel Runs and inspect evidence. It does not grant
+Test Account secrets, billing, member administration or other owner-only
+operations. Never copy browser session credentials or put
 secrets in Test instructions.
 
 QA.army's own automated tests can target a separate WorkOS environment and API
