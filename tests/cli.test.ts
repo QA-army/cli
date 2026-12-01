@@ -1002,3 +1002,13 @@ describe("QA_ARMY_TEST_ENV endpoint override", () => {
   });
 });
 
+describe("published Test example (AO-8)", () => {
+  it("gives every ACT step, including the opening one, an explicit verification expectation", async () => {
+    const { readFileSync } = await import("node:fs");
+    const example = JSON.parse(readFileSync(new URL("../examples/signup.test.json", import.meta.url), "utf8")) as {
+      steps: { type: string; verification?: { expectation?: string } }[] };
+    const acts = example.steps.filter((step) => step.type === "act");
+    expect(acts.length).toBeGreaterThan(0);
+    for (const act of acts) expect(act.verification?.expectation?.trim()).toBeTruthy();
+  });
+});
