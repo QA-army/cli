@@ -825,3 +825,52 @@ function runObject(status: string) {
     cancellation_requested_at: null, completed_at: null, outcome_summary: null,
   };
 }
+
+describe("QA_ARMY_TEST_ENV endpoint override", () => {
+  const test = { QA_ARMY_TEST_ENV: "1", QA_ARMY_TEST_WORKOS_ISSUER: "https://staging-env-01.authkit.app",
+    QA_ARMY_TEST_API_ORIGIN: "https://api.staging.example.test", QA_ARMY_TEST_APP_ORIGIN: "https://app.staging.example.test" };
+
+  it("keeps production fixed unless QA_ARMY_TEST_ENV=1 and rejects production or partial test endpoints", async () => {
+    const { agentEndpoints, PRODUCTION_AGENT_ENDPOINTS } = await import("../src/agent-endpoints.js");
+    expect(agentEndpoints({})).toBe(PRODUCTION_AGENT_ENDPOINTS);
+    expect(() => agentEndpoints({ QA_ARMY_TEST_WORKOS_ISSUER: test.QA_ARMY_TEST_WORKOS_ISSUER })).toThrow("require QA_ARMY_TEST_ENV=1");
+    expect(agentEndpoints(test)).toEqual({ issuer: test.QA_ARMY_TEST_WORKOS_ISSUER, apiOrigin: test.QA_ARMY_TEST_API_ORIGIN,
+      appOrigin: test.QA_ARMY_TEST_APP_ORIGIN, test: true });
+    expect(() => agentEndpoints({ ...test, QA_ARMY_TEST_APP_ORIGIN: undefined })).toThrow("QA_ARMY_TEST_APP_ORIGIN");
+    expect(() => agentEndpoints({ ...test, QA_ARMY_TEST_WORKOS_ISSUER: PRODUCTION_AGENT_ENDPOINTS.issuer })).toThrow("never production");
+    expect(() => agentEndpoints({ ...test, QA_ARMY_TEST_API_ORIGIN: "https://api.qa.army" })).toThrow("never production");
+    expect(() => agentEndpoints({ ...test, QA_ARMY_TEST_WORKOS_ISSUER: "https://evil.example.test" })).toThrow("authkit.app");
+    expect(() => agentEndpoints({ ...test, QA_ARMY_TEST_API_ORIGIN: "http://api.staging.example.test" })).toThrow("HTTPS origin");
+  });
+
+  it("registers against the test issuer and accepts only the test claim origin", async () => {
+    const { WorkosAgentRegistrationClient } = await import("../src/workos-agent-registration.js");
+    const { agentEndpoints } = await import("../src/agent-endpoints.js");
+    const urls: string[] = [];
+    const body = (appOrigin: string) => JSON.stringify({ id: `agent_reg_${"R".repeat(26)}`, type: "service_auth",
+      claim: { token: `clm_${"C".repeat(26)}`, expires_at: "2099-01-01T00:00:00.000Z",
+        attempt: { verification_uri: `${appOrigin}/auth/agent/claim?token=cat_${"A".repeat(24)}`, expires_at: "2099-01-01T00:00:00.000Z" } } });
+    let origin = test.QA_ARMY_TEST_APP_ORIGIN;
+    const client = new WorkosAgentRegistrationClient(async (url) => { urls.push(String(url));
+      return new Response(body(origin), { status: 200, headers: { "content-type": "application/json" } }); }, 8_000, agentEndpoints(test));
+    expect((await client.register("person@example.com")).verificationUri).toContain(test.QA_ARMY_TEST_APP_ORIGIN);
+    expect(urls).toEqual([`${test.QA_ARMY_TEST_WORKOS_ISSUER}/agent/identity`]);
+    origin = "https://app.qa.army";
+    await expect(client.register("person@example.com")).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+
+  it("uses a separate keyring slot and the test API in test mode", async () => {
+    const out: string[] = [];
+    const pending = { start: vi.fn(), newLink: vi.fn(), complete: vi.fn(async () => ({ status: "AUTHENTICATED" })) };
+    expect(await runCli(["auth", "agent-claim"], test, { out: (v) => out.push(v), error: vi.fn() }, fetch, undefined, undefined,
+      undefined, undefined, undefined, undefined, pending as never)).toBe(0);
+    expect(pending.complete).toHaveBeenCalledWith({ productApiBaseUrl: test.QA_ARMY_TEST_API_ORIGIN });
+    const { TEST_ENV_IDENTITY_ACCOUNT } = await import("../src/agent-endpoints.js");
+    expect(TEST_ENV_IDENTITY_ACCOUNT).toBe("agent-identity.test-env");
+    const errors: string[] = [];
+    expect(await runCli(["auth", "agent-claim"], { QA_ARMY_TEST_API_ORIGIN: "https://x.example.test" },
+      { out: vi.fn(), error: (v) => errors.push(v) }, fetch, undefined, undefined, undefined, undefined, undefined, undefined, pending as never)).toBe(1);
+    expect(errors.join()).toContain("require QA_ARMY_TEST_ENV=1");
+  });
+});
+

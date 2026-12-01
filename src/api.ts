@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { acceptedAppOrigin } from "./agent-endpoints.js";
 import { evidenceMetadata } from "./evidence-metadata.js";
 export interface RunReceipt {
   readonly id: string;
@@ -199,7 +200,7 @@ function runUrl(value: unknown, run: Readonly<Record<string, unknown>>): string 
   let parsed: URL;
   try { parsed = new URL(result); } catch { return invalid(); }
   const expectedSuffix = `/projects/${string(run.project_id)}/tests/${string(run.test_id)}/runs/${string(run.id)}`;
-  if (parsed.origin !== "https://app.qa.army" || parsed.search || parsed.hash
+  if (!acceptedAppOrigin(parsed.origin) || parsed.search || parsed.hash
     || !/^\/dashboard\/[^/]+\/projects\//.test(parsed.pathname) || !parsed.pathname.endsWith(expectedSuffix)) invalid();
   return result;
 }

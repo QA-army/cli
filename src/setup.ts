@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { acceptedAppOrigin } from "./agent-endpoints.js";
 import { createHash } from "node:crypto";
 import { VenkatApi, type RunReceipt } from "./api.js";
 
@@ -201,7 +202,7 @@ function parseProject(value: unknown): ProjectReceipt {
   try { parsedDashboard = new URL(dashboardUrl); } catch { invalid("Project"); }
   const id = identifier(project.id, "prj");
   if (
-    parsedDashboard.origin !== "https://app.qa.army" || parsedDashboard.search || parsedDashboard.hash ||
+    !acceptedAppOrigin(parsedDashboard.origin) || parsedDashboard.search || parsedDashboard.hash ||
     !parsedDashboard.pathname.endsWith(`/projects/${id}/tests`)
   ) invalid("Project");
   return {
