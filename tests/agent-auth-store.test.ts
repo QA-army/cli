@@ -45,6 +45,7 @@ describe("native WorkOS agent credential store", () => {
     expect(agentIdentityAccount(undefined)).toBe("agent-identity");
     expect(agentIdentityAccount("landing-dogfood")).toBe("agent-identity.landing-dogfood");
     expect(() => agentIdentityAccount("../other")).toThrow("QA_ARMY_PROFILE");
+    expect(() => agentIdentityAccount("pending-claim")).toThrow("reserved");
     const profiled = new NativeAgentCredentialStore(async () => entry(), agentIdentityAccount("ci"));
     expect(profiled.location).toEqual({ service: "qa.army.cli", account: "agent-identity.ci" });
 

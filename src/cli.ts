@@ -79,7 +79,7 @@ export async function runCli(
   commandRuntime?: CommandRuntime,
   credentialStore: ApiKeyCredentialStore = new NativeApiKeyCredentialStore(),
   agentAuth?: AgentAuthCommand,
-  agentCredentialStore: AgentCredentialStore = new NativeAgentCredentialStore(undefined, agentIdentityAccount(environment.QA_ARMY_PROFILE)),
+  agentCredentialStoreOverride?: AgentCredentialStore,
   agentProtocol: AgentRegistrationProtocol = new WorkosAgentRegistrationClient(request),
   pendingClaim?: PendingClaimCommand,
 ): Promise<number> {
@@ -136,6 +136,9 @@ export async function runCli(
       io.out(JSON.stringify(result ?? null, null, 2));
       return 0;
     }
+    // Resolved after help/version/docs so an invalid QA_ARMY_PROFILE is a clear command error.
+    const agentCredentialStore = agentCredentialStoreOverride
+      ?? new NativeAgentCredentialStore(undefined, agentIdentityAccount(environment.QA_ARMY_PROFILE));
     if (command[0] === "auth" && command.length === 1) {
       io.out(helpText(["auth"]));
       return 0;

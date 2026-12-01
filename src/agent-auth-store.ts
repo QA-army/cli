@@ -15,6 +15,8 @@ export function agentIdentityAccount(profile?: string): string {
   if (!/^[a-z0-9][a-z0-9_-]{0,47}$/.test(profile)) {
     throw new Error("QA_ARMY_PROFILE must be 1-48 lowercase letters, digits, '-' or '_'");
   }
+  // "pending-claim" is reserved: agent-identity.pending-claim is the default slot's pending claim.
+  if (profile === "pending-claim") throw new Error("QA_ARMY_PROFILE \"pending-claim\" is reserved; choose another name");
   return `${QA_ARMY_AGENT_IDENTITY_ACCOUNT}.${profile}`;
 }
 

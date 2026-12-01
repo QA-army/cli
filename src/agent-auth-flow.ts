@@ -150,11 +150,14 @@ export class WorkosAgentAuthCommand implements AgentAuthCommand {
     const productApiBaseUrl = validatedProductApiBaseUrl(input.productApiBaseUrl);
     const current = await this.pending.get();
     if (!current) throw new Error("No pending agent claim; run qa-army auth agent-register --print-link first");
+    // Check the destination slot before spending the one-use claim, so it can never be lost
+    // to an occupied slot after WorkOS completes it.
+    await this.assertSlotFree();
     const userCode = await this.codeReader.read();
     if (!userCodePattern.test(userCode)) throw new Error("The one-time user code is invalid or expired");
-    // The claim token is one-use: drop it before completion so an ambiguous failure cannot replay.
+    const receipt = await this.finish(current.registration, userCode, productApiBaseUrl);
     await this.pending.delete();
-    return this.finish(current.registration, userCode, productApiBaseUrl);
+    return receipt;
   }
 
   async registerAndClaim(input: {

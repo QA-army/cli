@@ -294,6 +294,13 @@ describe("one identity per keyring slot (AO-3)", () => {
     const pending = { get: vi.fn(), set: vi.fn(), delete: vi.fn() };
     const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.codeReader, f.opener, f.request, pending);
     await expect(command.start({ loginHint: "person@example.com" })).rejects.toThrow("QA_ARMY_PROFILE");
+    vi.mocked(pending.get).mockResolvedValue({ loginHint: "person@example.com", registration: {
+      registrationId, claimToken, claimExpiresAt: "2099-01-01T00:00:00.000Z",
+      verificationUri: `https://app.qa.army/auth/agent/claim?token=${attemptToken}`, verificationExpiresAt: "2099-01-01T00:00:00.000Z" } } as never);
+    await expect(command.complete({ productApiBaseUrl: "https://api.qa.army" })).rejects.toThrow("already holds an agent identity");
+    expect(f.protocol.completeClaim).not.toHaveBeenCalled();
+    expect(f.codeReader.read).not.toHaveBeenCalled();
+    expect(pending.delete).not.toHaveBeenCalled();
     await expect(command.registerAndClaim({ loginHint: "person@example.com", productApiBaseUrl: "https://api.qa.army",
       onAwaitingUserCode: vi.fn() })).rejects.toThrow("already holds an agent identity");
     expect(f.protocol.register).not.toHaveBeenCalled();
