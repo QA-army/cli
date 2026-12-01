@@ -302,10 +302,10 @@ describe("one identity per keyring slot (AO-3)", () => {
       verificationUri: `https://app.qa.army/auth/agent/claim?token=${attemptToken}`, verificationExpiresAt: "2099-01-01T00:00:00.000Z" } } as never);
     vi.mocked(f.store.get).mockResolvedValue({ registrationId: `agent_reg_${"O".repeat(26)}`, assertion, assertionExpiresAt: "2099-01-01T00:00:00.000Z",
       refreshToken, refreshExpiresAt: "2099-01-01T00:00:00.000Z" });
-    await expect(command.complete({ productApiBaseUrl: "https://api.qa.army" })).rejects.toThrow("already holds another agent identity");
+    await expect(command.complete({ productApiBaseUrl: "https://api.qa.army" })).rejects.toThrow(/cannot finish here and was discarded.*QA_ARMY_PROFILE/);
     expect(f.protocol.completeClaim).not.toHaveBeenCalled();
     expect(f.codeReader.read).not.toHaveBeenCalled();
-    expect(pending.delete).not.toHaveBeenCalled();
+    expect(pending.delete).toHaveBeenCalledOnce();
     expect(f.store.delete).not.toHaveBeenCalled();
   });
 
@@ -335,6 +335,33 @@ describe("one identity per keyring slot (AO-3)", () => {
     await expect(command.complete({ productApiBaseUrl: "https://api.qa.army" })).rejects.toThrow("cannot be replayed");
     expect(f.protocol.completeClaim).toHaveBeenCalledOnce();
     expect(saved).toBeUndefined();
+  });
+});
+
+describe("pending claims that cannot be finished (cli#38 Bugbot)", () => {
+  const live = { loginHint: "person@example.com", registration: { registrationId, claimToken, claimExpiresAt: "2099-01-01T00:00:00.000Z",
+    verificationUri: `https://app.qa.army/auth/agent/claim?token=${attemptToken}`, verificationExpiresAt: "2099-01-01T00:00:00.000Z" } };
+
+  it("start never re-issues a link whose completion was interrupted; it registers anew", async () => {
+    const f = fixture();
+    let saved: unknown = { ...live, completionStarted: true };
+    const pending = { get: vi.fn(async () => saved as never), set: vi.fn(async (next: unknown) => { saved = next; }), delete: vi.fn(async () => { saved = undefined; return true; }) };
+    const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.codeReader, f.opener, f.request, pending);
+    const link = await command.start({ loginHint: "person@example.com" });
+    expect(f.protocol.register).toHaveBeenCalledOnce();
+    expect(pending.delete).toHaveBeenCalledOnce();
+    expect(saved).not.toHaveProperty("completionStarted");
+    expect(link.registration_id).toBe(registrationId);
+  });
+
+  it("interactive registration cannot occupy a slot while a printed link is still pending", async () => {
+    const f = fixture();
+    const pending = { get: vi.fn(async () => live as never), set: vi.fn(), delete: vi.fn() };
+    const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.codeReader, f.opener, f.request, pending);
+    await expect(command.registerAndClaim({ loginHint: "person@example.com", productApiBaseUrl: "https://api.qa.army",
+      onAwaitingUserCode: vi.fn() })).rejects.toThrow("still pending");
+    expect(f.protocol.register).not.toHaveBeenCalled();
+    expect(f.store.set).not.toHaveBeenCalled();
   });
 });
 

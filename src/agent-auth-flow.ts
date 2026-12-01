@@ -109,14 +109,16 @@ export class WorkosAgentAuthCommand implements AgentAuthCommand {
     // A link may already have been sent: never orphan it. Reuse the live link, require
     // --new-link once its attempt expired, and only register again after the registration ended.
     const current = await this.pending.get();
-    if (current && Date.parse(current.registration.claimExpiresAt) > Date.now()) {
+    // An interrupted completion spent the one-use claim: its link can never be finished,
+    // so never hand it out again; start a fresh registration instead.
+    if (current && !current.completionStarted && Date.parse(current.registration.claimExpiresAt) > Date.now()) {
       if (current.loginHint !== input.loginHint.trim().toLowerCase()) {
         throw new Error("Another agent claim is pending for a different email; finish it with qa-army auth agent-claim or run qa-army auth logout first");
       }
       if (Date.parse(current.registration.verificationExpiresAt) > Date.now()) return claimLink(current.registration, this.endpoints.appOrigin);
       throw new Error("The pending claim link expired; run qa-army auth agent-claim --new-link true for a fresh link to the same registration");
     }
-    if (current) await this.pending.delete();
+    if (current) await this.dropPending(current.registration.registrationId);
     const registration = await this.workos.register(input.loginHint);
     await this.pending.set({ registration, loginHint: input.loginHint.trim().toLowerCase() });
     return claimLink(registration, this.endpoints.appOrigin);
@@ -161,7 +163,10 @@ export class WorkosAgentAuthCommand implements AgentAuthCommand {
     const existing = await this.store.get();
     if (existing) {
       if (existing.registrationId !== registrationId) {
-        throw new Error(`Keyring slot ${this.store.location.account} already holds another agent identity; set QA_ARMY_PROFILE=<name> to claim this registration in its own slot`);
+        // The pending claim lives in this slot and cannot move to another profile. Its token is
+        // unspent, so drop it and tell the user to start a fresh claim under another profile.
+        await this.dropPending(registrationId);
+        throw new Error(`Keyring slot ${this.store.location.account} already holds another agent identity, so this pending claim cannot finish here and was discarded; run QA_ARMY_PROFILE=<name> qa-army auth agent-register --print-link to claim a separate identity`);
       }
       await this.dropPending(registrationId);
       return this.verifySaved(existing, productApiBaseUrl);
@@ -186,6 +191,10 @@ export class WorkosAgentAuthCommand implements AgentAuthCommand {
   }): Promise<AgentAuthReceipt> {
     const productApiBaseUrl = validatedProductApiBaseUrl(input.productApiBaseUrl, this.endpoints.apiOrigin);
     await this.assertSlotFree();
+    const inFlight = await this.pending.get();
+    if (inFlight && !inFlight.completionStarted && Date.parse(inFlight.registration.claimExpiresAt) > Date.now()) {
+      throw new Error("A printed agent claim link is still pending for this profile; finish it with qa-army auth agent-claim, or use QA_ARMY_PROFILE=<name> for another identity");
+    }
     const registration = await this.workos.register(input.loginHint);
     await this.opener.open(registration.verificationUri);
     input.onAwaitingUserCode(awaitingReceipt(registration, this.endpoints.appOrigin));
