@@ -294,16 +294,47 @@ describe("one identity per keyring slot (AO-3)", () => {
     const pending = { get: vi.fn(), set: vi.fn(), delete: vi.fn() };
     const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.codeReader, f.opener, f.request, pending);
     await expect(command.start({ loginHint: "person@example.com" })).rejects.toThrow("QA_ARMY_PROFILE");
-    vi.mocked(pending.get).mockResolvedValue({ loginHint: "person@example.com", registration: {
-      registrationId, claimToken, claimExpiresAt: "2099-01-01T00:00:00.000Z",
-      verificationUri: `https://app.qa.army/auth/agent/claim?token=${attemptToken}`, verificationExpiresAt: "2099-01-01T00:00:00.000Z" } } as never);
-    await expect(command.complete({ productApiBaseUrl: "https://api.qa.army" })).rejects.toThrow("already holds an agent identity");
-    expect(f.protocol.completeClaim).not.toHaveBeenCalled();
-    expect(f.codeReader.read).not.toHaveBeenCalled();
-    expect(pending.delete).not.toHaveBeenCalled();
     await expect(command.registerAndClaim({ loginHint: "person@example.com", productApiBaseUrl: "https://api.qa.army",
       onAwaitingUserCode: vi.fn() })).rejects.toThrow("already holds an agent identity");
     expect(f.protocol.register).not.toHaveBeenCalled();
+    vi.mocked(pending.get).mockResolvedValue({ loginHint: "person@example.com", registration: {
+      registrationId, claimToken, claimExpiresAt: "2099-01-01T00:00:00.000Z",
+      verificationUri: `https://app.qa.army/auth/agent/claim?token=${attemptToken}`, verificationExpiresAt: "2099-01-01T00:00:00.000Z" } } as never);
+    vi.mocked(f.store.get).mockResolvedValue({ registrationId: `agent_reg_${"O".repeat(26)}`, assertion, assertionExpiresAt: "2099-01-01T00:00:00.000Z",
+      refreshToken, refreshExpiresAt: "2099-01-01T00:00:00.000Z" });
+    await expect(command.complete({ productApiBaseUrl: "https://api.qa.army" })).rejects.toThrow("already holds another agent identity");
+    expect(f.protocol.completeClaim).not.toHaveBeenCalled();
+    expect(f.codeReader.read).not.toHaveBeenCalled();
+    expect(pending.delete).not.toHaveBeenCalled();
+    expect(f.store.delete).not.toHaveBeenCalled();
+  });
+
+  it("a retry after the identity was saved verifies it without completing again or deleting it", async () => {
+    const f = fixture();
+    vi.mocked(f.store.get).mockResolvedValue({ registrationId, assertion, assertionExpiresAt: "2099-01-01T00:00:00.000Z",
+      refreshToken, refreshExpiresAt: "2099-01-01T00:00:00.000Z" });
+    let saved: unknown = { loginHint: "person@example.com", registration: { registrationId, claimToken, claimExpiresAt: "2099-01-01T00:00:00.000Z",
+      verificationUri: `https://app.qa.army/auth/agent/claim?token=${attemptToken}`, verificationExpiresAt: "2099-01-01T00:00:00.000Z" } };
+    const pending = { get: vi.fn(async () => saved as never), set: vi.fn(), delete: vi.fn(async () => { saved = undefined; return true; }) };
+    const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.codeReader, f.opener, f.request, pending);
+    expect(await command.complete({ productApiBaseUrl: "https://api.qa.army" })).toMatchObject({ status: "AUTHENTICATED", registration_id: registrationId });
+    expect(f.protocol.completeClaim).not.toHaveBeenCalled();
+    expect(f.store.delete).not.toHaveBeenCalled();
+    expect(pending.delete).toHaveBeenCalledOnce();
+  });
+
+  it("never replays an interrupted completion", async () => {
+    const f = fixture();
+    vi.mocked(f.protocol.completeClaim).mockRejectedValueOnce(new Error("ambiguous transport failure"));
+    let saved: unknown = { loginHint: "person@example.com", registration: { registrationId, claimToken, claimExpiresAt: "2099-01-01T00:00:00.000Z",
+      verificationUri: `https://app.qa.army/auth/agent/claim?token=${attemptToken}`, verificationExpiresAt: "2099-01-01T00:00:00.000Z" } };
+    const pending = { get: vi.fn(async () => saved as never), set: vi.fn(async (next: unknown) => { saved = next; }), delete: vi.fn(async () => { saved = undefined; return true; }) };
+    const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.codeReader, f.opener, f.request, pending);
+    await expect(command.complete({ productApiBaseUrl: "https://api.qa.army" })).rejects.toThrow("ambiguous");
+    expect(saved).toMatchObject({ completionStarted: true });
+    await expect(command.complete({ productApiBaseUrl: "https://api.qa.army" })).rejects.toThrow("cannot be replayed");
+    expect(f.protocol.completeClaim).toHaveBeenCalledOnce();
+    expect(saved).toBeUndefined();
   });
 });
 
