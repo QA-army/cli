@@ -140,17 +140,20 @@ export async function runCli(
       return 0;
     }
     if (command[0] === "auth" && command[1] === "status" && command.length === 2) {
-      return await authenticationStatus(environment, io, credentialStore, agentCredentialStore);
+      return await authenticationStatus(environment, io, credentialStore, agentCredentialStore,
+        pendingClaim ?? new WorkosAgentAuthCommand(undefined, undefined, undefined, undefined, request));
     }
     if (command[0] === "auth" && command[1] === "logout" && command.length === 2) {
-      const [profileApiKey, agentIdentity] = await Promise.all([
+      const pendingCommand = pendingClaim ?? new WorkosAgentAuthCommand(undefined, undefined, undefined, undefined, request);
+      const [profileApiKey, agentIdentity, pendingAgentClaim] = await Promise.all([
         credentialStore.delete(),
         agentCredentialStore.withCredentialLock
           ? agentCredentialStore.withCredentialLock(() => agentCredentialStore.delete())
           : agentCredentialStore.delete(),
+        pendingCommand.discardPending ? pendingCommand.discardPending() : Promise.resolve(false),
       ]);
       io.out(JSON.stringify({
-        removed: { profile_api_key: profileApiKey, agent_identity: agentIdentity },
+        removed: { profile_api_key: profileApiKey, agent_identity: agentIdentity, pending_agent_claim: pendingAgentClaim },
         credential_stores: [credentialStore.location, agentCredentialStore.location],
       }, null, 2));
       return 0;
@@ -263,6 +266,7 @@ async function authenticationStatus(
   io: CliIo,
   profileStore: ApiKeyCredentialStore,
   agentStore: AgentCredentialStore,
+  pendingClaim?: PendingClaimCommand,
 ): Promise<number> {
   if (environment.QA_ARMY_API_KEY && !validApiKey(environment.QA_ARMY_API_KEY)) {
     throw new Error("QA_ARMY_API_KEY is invalid");
@@ -277,7 +281,11 @@ async function authenticationStatus(
     : profileCredential ? "native_credential_store"
     : agentCredential ? "agent_identity" : "none";
   const location = source === "agent_identity" ? agentStore.location : profileStore.location;
-  io.out(JSON.stringify({ authenticated: source !== "none", source, credential_store: location }, null, 2));
+  // A claim in flight is reported so a status -> agent-register loop never orphans a sent link.
+  const pending = source === "none" && pendingClaim?.pendingStatus ? await pendingClaim.pendingStatus() : undefined;
+  io.out(JSON.stringify({ authenticated: source !== "none", source, credential_store: location,
+    ...(pending ? { pending_agent_claim: { ...pending, next: pending.link_expired
+      ? "qa-army auth agent-claim --new-link true" : "qa-army auth agent-claim (enter the relayed code)" } } : {}) }, null, 2));
   return source === "none" ? 1 : 0;
 }
 

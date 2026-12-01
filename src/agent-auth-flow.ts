@@ -52,8 +52,17 @@ export interface AgentAuthCommand {
   }): Promise<AgentAuthReceipt>;
 }
 
+export interface PendingClaimStatus {
+  readonly registration_id: string;
+  readonly expires_at: string;
+  readonly claim_expires_at: string;
+  readonly link_expired: boolean;
+}
+
 export interface PendingClaimCommand {
   start(input: { readonly loginHint: string }): Promise<AgentAuthClaimLink>;
+  pendingStatus?(): Promise<PendingClaimStatus | undefined>;
+  discardPending?(): Promise<boolean>;
   newLink(): Promise<AgentAuthClaimLink>;
   complete(input: { readonly productApiBaseUrl: string }): Promise<AgentAuthReceipt>;
 }
@@ -92,10 +101,34 @@ export class WorkosAgentAuthCommand implements AgentAuthCommand {
 
   /** Register, keep the claim token only in the native keyring, and return the full link. */
   async start(input: { readonly loginHint: string }): Promise<AgentAuthClaimLink> {
+    // A link may already have been sent: never orphan it. Reuse the live link, require
+    // --new-link once its attempt expired, and only register again after the registration ended.
+    const current = await this.pending.get();
+    if (current && Date.parse(current.registration.claimExpiresAt) > Date.now()) {
+      if (current.loginHint !== input.loginHint.trim().toLowerCase()) {
+        throw new Error("Another agent claim is pending for a different email; finish it with qa-army auth agent-claim or run qa-army auth logout first");
+      }
+      if (Date.parse(current.registration.verificationExpiresAt) > Date.now()) return claimLink(current.registration);
+      throw new Error("The pending claim link expired; run qa-army auth agent-claim --new-link true for a fresh link to the same registration");
+    }
+    if (current) await this.pending.delete();
     const registration = await this.workos.register(input.loginHint);
     await this.pending.set({ registration, loginHint: input.loginHint.trim().toLowerCase() });
     return claimLink(registration);
   }
+
+  async pendingStatus(): Promise<PendingClaimStatus | undefined> {
+    const current = await this.pending.get();
+    if (!current) return undefined;
+    return {
+      registration_id: current.registration.registrationId,
+      expires_at: current.registration.verificationExpiresAt,
+      claim_expires_at: current.registration.claimExpiresAt,
+      link_expired: Date.parse(current.registration.verificationExpiresAt) <= Date.now(),
+    };
+  }
+
+  discardPending(): Promise<boolean> { return this.pending.delete(); }
 
   /** A fresh link for the same registration after the short claim attempt expired. */
   async newLink(): Promise<AgentAuthClaimLink> {

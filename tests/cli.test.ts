@@ -439,11 +439,14 @@ describe("QA.army profile-key commands", () => {
     });
     expect(output[0]).not.toContain(secret);
 
-    expect(await runCli(["auth", "logout"], {}, io, undefined, undefined, undefined, store, undefined, agentStore)).toBe(0);
+    const pending = { start: vi.fn(), newLink: vi.fn(), complete: vi.fn(), discardPending: vi.fn(async () => true) };
+    expect(await runCli(["auth", "logout"], {}, io, undefined, undefined, undefined, store, undefined, agentStore,
+      undefined, pending)).toBe(0);
     expect(store.delete).toHaveBeenCalledOnce();
     expect(agentStore.delete).toHaveBeenCalledOnce();
+    expect(pending.discardPending).toHaveBeenCalledOnce();
     expect(JSON.parse(output[1]!)).toEqual({
-      removed: { profile_api_key: true, agent_identity: true },
+      removed: { profile_api_key: true, agent_identity: true, pending_agent_claim: true },
       credential_stores: [store.location, agentStore.location],
     });
     expect(io.error).not.toHaveBeenCalled();
@@ -594,6 +597,21 @@ describe("QA.army WorkOS agent registration command", () => {
     expect((await run(["auth", "agent-claim"])).code).toBe(0);
     expect(pending.complete).toHaveBeenCalledWith({ productApiBaseUrl: "https://api.qa.army" });
     expect((await run(["auth", "agent-claim", "--code", "BCDF-GHJK"])).code).toBe(1);
+  });
+
+  it("status reports a claim in flight so a sent link is not orphaned (AO-1)", async () => {
+    const output: string[] = [];
+    const pending = { start: vi.fn(), newLink: vi.fn(), complete: vi.fn(), pendingStatus: vi.fn(async () => ({
+      registration_id: `agent_reg_${"R".repeat(26)}`, expires_at: "2026-09-08T17:30:00.000Z",
+      claim_expires_at: "2026-09-08T18:00:00.000Z", link_expired: true })) };
+    const profile = { location: { service: "qa.army.cli", account: "profile-api-key" } as const,
+      get: vi.fn(async () => undefined), set: vi.fn(), delete: vi.fn() };
+    const agent = { location: { service: "qa.army.cli", account: "agent-identity" } as const,
+      get: vi.fn(async () => undefined), set: vi.fn(), delete: vi.fn() };
+    expect(await runCli(["status"], {}, { out: (v) => output.push(v), error: vi.fn() }, fetch, undefined, undefined,
+      profile, undefined, agent, undefined, pending)).toBe(1);
+    expect(JSON.parse(output[0]!)).toMatchObject({ authenticated: false, source: "none",
+      pending_agent_claim: { link_expired: true, next: "qa-army auth agent-claim --new-link true" } });
   });
 
   it("rejects any attempt to put the user code on a process argument", async () => {
