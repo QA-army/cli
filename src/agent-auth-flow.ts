@@ -12,6 +12,7 @@ import {
   type AgentRegistrationProtocol,
 } from "./workos-agent-registration.js";
 import { openLinuxDesktopPortal } from "./linux-desktop-portal.js";
+import { PRODUCTION_AGENT_ENDPOINTS, type AgentEndpoints } from "./agent-endpoints.js";
 import { NativePendingAgentClaimStore, type PendingAgentClaimStore } from "./agent-pending-claim.js";
 
 const userCodePattern = /^[A-Z0-9]{4,8}(?:-[A-Z0-9]{4,8})?$/;
@@ -20,7 +21,7 @@ const qaUserIdPattern = /^usr_[a-f0-9]{32}$/;
 export interface AgentAuthAwaitingUserCode {
   readonly status: "AWAITING_USER_CODE";
   readonly registration_id: string;
-  readonly verification_uri_origin: "https://app.qa.army";
+  readonly verification_uri_origin: string;
   readonly verification_uri_path: "/auth/agent/claim";
   readonly expires_at: string;
 }
@@ -99,6 +100,7 @@ export class WorkosAgentAuthCommand implements AgentAuthCommand {
     private readonly opener: VerificationUriOpener = new SystemVerificationUriOpener(),
     private readonly request: typeof fetch = fetch,
     private readonly pending: PendingAgentClaimStore = new NativePendingAgentClaimStore(),
+    private readonly endpoints: AgentEndpoints = PRODUCTION_AGENT_ENDPOINTS,
   ) {}
 
   /** Register, keep the claim token only in the native keyring, and return the full link. */
@@ -111,13 +113,13 @@ export class WorkosAgentAuthCommand implements AgentAuthCommand {
       if (current.loginHint !== input.loginHint.trim().toLowerCase()) {
         throw new Error("Another agent claim is pending for a different email; finish it with qa-army auth agent-claim or run qa-army auth logout first");
       }
-      if (Date.parse(current.registration.verificationExpiresAt) > Date.now()) return claimLink(current.registration);
+      if (Date.parse(current.registration.verificationExpiresAt) > Date.now()) return claimLink(current.registration, this.endpoints.appOrigin);
       throw new Error("The pending claim link expired; run qa-army auth agent-claim --new-link true for a fresh link to the same registration");
     }
     if (current) await this.pending.delete();
     const registration = await this.workos.register(input.loginHint);
     await this.pending.set({ registration, loginHint: input.loginHint.trim().toLowerCase() });
-    return claimLink(registration);
+    return claimLink(registration, this.endpoints.appOrigin);
   }
 
   async pendingStatus(): Promise<PendingClaimStatus | undefined> {
@@ -145,12 +147,12 @@ export class WorkosAgentAuthCommand implements AgentAuthCommand {
     if (!this.workos.restartClaim) throw new Error("A new claim link is unavailable");
     const registration = await this.workos.restartClaim(current.registration, current.loginHint);
     await this.pending.set({ registration, loginHint: current.loginHint });
-    return claimLink(registration);
+    return claimLink(registration, this.endpoints.appOrigin);
   }
 
   /** Read the relayed code once and finish the pending claim. Never replays completion. */
   async complete(input: { readonly productApiBaseUrl: string }): Promise<AgentAuthReceipt> {
-    const productApiBaseUrl = validatedProductApiBaseUrl(input.productApiBaseUrl);
+    const productApiBaseUrl = validatedProductApiBaseUrl(input.productApiBaseUrl, this.endpoints.apiOrigin);
     const current = await this.pending.get();
     if (!current) throw new Error("No pending agent claim; run qa-army auth agent-register --print-link first");
     const registrationId = current.registration.registrationId;
@@ -182,11 +184,11 @@ export class WorkosAgentAuthCommand implements AgentAuthCommand {
     readonly productApiBaseUrl: string;
     readonly onAwaitingUserCode: (receipt: AgentAuthAwaitingUserCode) => void;
   }): Promise<AgentAuthReceipt> {
-    const productApiBaseUrl = validatedProductApiBaseUrl(input.productApiBaseUrl);
+    const productApiBaseUrl = validatedProductApiBaseUrl(input.productApiBaseUrl, this.endpoints.apiOrigin);
     await this.assertSlotFree();
     const registration = await this.workos.register(input.loginHint);
     await this.opener.open(registration.verificationUri);
-    input.onAwaitingUserCode(awaitingReceipt(registration));
+    input.onAwaitingUserCode(awaitingReceipt(registration, this.endpoints.appOrigin));
     const userCode = await this.codeReader.read();
     if (!userCodePattern.test(userCode)) throw new Error("The one-time user code is invalid or expired");
 
@@ -230,7 +232,7 @@ export class WorkosAgentAuthCommand implements AgentAuthCommand {
   }
 }
 
-function validatedProductApiBaseUrl(value: string): "https://api.qa.army" {
+function validatedProductApiBaseUrl(value: string, apiOrigin: string): string {
   let url: URL;
   try {
     url = new URL(value);
@@ -238,10 +240,10 @@ function validatedProductApiBaseUrl(value: string): "https://api.qa.army" {
     throw new Error("The QA.army Product API origin is invalid");
   }
   if (
-    url.origin !== "https://api.qa.army" || (url.pathname !== "/" && url.pathname !== "") ||
+    url.origin !== apiOrigin || (url.pathname !== "/" && url.pathname !== "") ||
     url.search || url.hash || url.username || url.password
   ) throw new Error("The QA.army Product API origin is invalid");
-  return "https://api.qa.army";
+  return apiOrigin;
 }
 
 export class HiddenStdinUserCodeReader implements SecretUserCodeReader {
@@ -288,10 +290,11 @@ export class SystemVerificationUriOpener implements VerificationUriOpener {
     private readonly platform = process.platform,
     private readonly launcher: StdinOnlyProcessLauncher = launchStdinOnly,
     private readonly linuxPortal: LinuxPortalOpenUri = openLinuxDesktopPortal,
+    private readonly appOrigin: string = PRODUCTION_AGENT_ENDPOINTS.appOrigin,
   ) {}
 
   async open(uri: string): Promise<void> {
-    const target = validatedVerificationUri(uri);
+    const target = validatedVerificationUri(uri, this.appOrigin);
     if (this.platform === "linux") {
       try {
         await this.linuxPortal(target.toString());
@@ -361,8 +364,8 @@ function launchStdinOnly(command: string, args: readonly string[]): StdinOnlyChi
   return spawn(command, [...args], { stdio: ["pipe", "ignore", "ignore"] }) as unknown as StdinOnlyChildProcess;
 }
 
-function claimLink(registration: AgentRegistration): AgentAuthClaimLink {
-  const uri = validatedVerificationUri(registration.verificationUri);
+function claimLink(registration: AgentRegistration, appOrigin: string): AgentAuthClaimLink {
+  const uri = validatedVerificationUri(registration.verificationUri, appOrigin);
   return {
     status: "AWAITING_USER_CODE",
     registration_id: registration.registrationId,
@@ -373,18 +376,18 @@ function claimLink(registration: AgentRegistration): AgentAuthClaimLink {
   };
 }
 
-function awaitingReceipt(registration: AgentRegistration): AgentAuthAwaitingUserCode {
-  const uri = validatedVerificationUri(registration.verificationUri);
+function awaitingReceipt(registration: AgentRegistration, appOrigin: string): AgentAuthAwaitingUserCode {
+  const uri = validatedVerificationUri(registration.verificationUri, appOrigin);
   return {
     status: "AWAITING_USER_CODE",
     registration_id: registration.registrationId,
-    verification_uri_origin: "https://app.qa.army",
+    verification_uri_origin: uri.origin,
     verification_uri_path: uri.pathname as "/auth/agent/claim",
     expires_at: registration.verificationExpiresAt,
   };
 }
 
-function validatedVerificationUri(value: string): URL {
+function validatedVerificationUri(value: string, appOrigin: string = PRODUCTION_AGENT_ENDPOINTS.appOrigin): URL {
   let uri: URL;
   try {
     uri = new URL(value);
@@ -392,7 +395,7 @@ function validatedVerificationUri(value: string): URL {
     throw new Error("WorkOS returned an invalid verification link");
   }
   if (
-    uri.origin !== "https://app.qa.army" || uri.pathname !== "/auth/agent/claim" || uri.hash ||
+    uri.origin !== appOrigin || uri.pathname !== "/auth/agent/claim" || uri.hash ||
     uri.searchParams.size !== 1 || !/^(?:cat_|att_|cla_tkn_)[A-Za-z0-9_-]{20,128}$/.test(uri.searchParams.get("token") ?? "")
   ) throw new Error("WorkOS returned an invalid verification link");
   return uri;

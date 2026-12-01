@@ -73,7 +73,7 @@ export function validPendingClaim(value: unknown): value is PendingAgentClaim {
   return typeof record.loginHint === "string" && /^[^\s@]{1,128}@[^\s@]+\.[^\s@]+$/.test(record.loginHint)
     && typeof registration.registrationId === "string" && /^agent_reg_[A-Za-z0-9]{20,64}$/.test(registration.registrationId)
     && typeof registration.claimToken === "string" && /^clm_[A-Za-z0-9_-]{20,128}$/.test(registration.claimToken)
-    && typeof registration.verificationUri === "string" && registration.verificationUri.startsWith("https://app.qa.army/auth/agent/claim?token=")
+    && typeof registration.verificationUri === "string" && /^https:\/\/[a-z0-9.-]+\/auth\/agent\/claim\?token=[A-Za-z0-9_-]{20,140}$/.test(registration.verificationUri)
     && validTimestamp(registration.claimExpiresAt) && validTimestamp(registration.verificationExpiresAt);
 }
 

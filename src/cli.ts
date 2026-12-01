@@ -6,9 +6,10 @@ import {
   type ApiKeyCredentialStore,
   validApiKey,
 } from "./auth-store.js";
-import { WorkosAgentAuthCommand, type AgentAuthCommand, type PendingClaimCommand } from "./agent-auth-flow.js";
+import { SystemVerificationUriOpener, WorkosAgentAuthCommand, type AgentAuthCommand, type PendingClaimCommand } from "./agent-auth-flow.js";
 import { NativeAgentCredentialStore, agentIdentityAccount, type AgentCredentialStore } from "./agent-auth-store.js";
 import { NativePendingAgentClaimStore } from "./agent-pending-claim.js";
+import { TEST_ENV_API_KEY_ACCOUNT, TEST_ENV_IDENTITY_ACCOUNT, agentEndpoints } from "./agent-endpoints.js";
 import { WorkosAgentAccessTokenProvider } from "./agent-access-token.js";
 import { WorkosAgentRegistrationClient, type AgentRegistrationProtocol } from "./workos-agent-registration.js";
 import { downloadEvidence } from "./evidence-download.js";
@@ -77,10 +78,10 @@ export async function runCli(
   request: typeof fetch = fetch,
   runWeb: RunWebTransport = new ExecutorInlineFunctionOnlyTransport(),
   commandRuntime?: CommandRuntime,
-  credentialStore: ApiKeyCredentialStore = new NativeApiKeyCredentialStore(),
+  credentialStoreOverride?: ApiKeyCredentialStore,
   agentAuth?: AgentAuthCommand,
   agentCredentialStoreOverride?: AgentCredentialStore,
-  agentProtocol: AgentRegistrationProtocol = new WorkosAgentRegistrationClient(request),
+  agentProtocolOverride?: AgentRegistrationProtocol,
   pendingClaim?: PendingClaimCommand,
 ): Promise<number> {
   try {
@@ -136,19 +137,31 @@ export async function runCli(
       io.out(JSON.stringify(result ?? null, null, 2));
       return 0;
     }
-    // Resolved after help/version/docs so an invalid QA_ARMY_PROFILE is a clear command error.
+    // Test endpoints apply only with QA_ARMY_TEST_ENV=1 and use their own keyring slot.
+    const endpoints = agentEndpoints(environment);
+    // In test mode every native credential slot is namespaced to test; production keys are never read or deleted.
+    const credentialStore = credentialStoreOverride
+      ?? new NativeApiKeyCredentialStore(undefined, endpoints.test ? TEST_ENV_API_KEY_ACCOUNT : undefined);
+    // Profiles (QA_ARMY_PROFILE) get their own slot; test mode namespaces every slot to test.
+    // Resolved after help/version/docs so an invalid profile is a clear command error.
+    const identityAccount = agentIdentityAccount(environment.QA_ARMY_PROFILE);
     const agentCredentialStore = agentCredentialStoreOverride
-      ?? new NativeAgentCredentialStore(undefined, agentIdentityAccount(environment.QA_ARMY_PROFILE));
+      ?? new NativeAgentCredentialStore(undefined, endpoints.test
+        ? identityAccount.replace(/^agent-identity/, TEST_ENV_IDENTITY_ACCOUNT) : identityAccount);
+    const agentProtocol = agentProtocolOverride ?? new WorkosAgentRegistrationClient(request, undefined, endpoints);
+    const authCommand = () => new WorkosAgentAuthCommand(agentProtocol, agentCredentialStore, undefined,
+      new SystemVerificationUriOpener(undefined, undefined, undefined, endpoints.appOrigin), request,
+      new NativePendingAgentClaimStore(agentCredentialStore.location.account), endpoints);
     if (command[0] === "auth" && command.length === 1) {
       io.out(helpText(["auth"]));
       return 0;
     }
     if (command[0] === "auth" && command[1] === "status" && command.length === 2) {
       return await authenticationStatus(environment, io, credentialStore, agentCredentialStore,
-        pendingClaim ?? profileAuthCommand(agentCredentialStore, request));
+        pendingClaim ?? authCommand());
     }
     if (command[0] === "auth" && command[1] === "logout" && command.length === 2) {
-      const pendingCommand = pendingClaim ?? profileAuthCommand(agentCredentialStore, request);
+      const pendingCommand = pendingClaim ?? authCommand();
       const [profileApiKey, agentIdentity, pendingAgentClaim] = await Promise.all([
         credentialStore.delete(),
         agentCredentialStore.withCredentialLock
@@ -165,28 +178,28 @@ export async function runCli(
     if (command[0] === "auth" && command[1] === "agent-register" && command.includes("--print-link")) {
       const options = readFlags(command.slice(2).filter((value) => value !== "--print-link"));
       onlyFlags(options, ["--email"]);
-      const pendingCommand = pendingClaim ?? profileAuthCommand(agentCredentialStore, request);
+      const pendingCommand = pendingClaim ?? authCommand();
       io.out(JSON.stringify(await pendingCommand.start({ loginHint: required(options, "--email") }), null, 2));
       return 0;
     }
     if (command[0] === "auth" && command[1] === "agent-claim") {
       const options = readFlags(command.slice(2));
       onlyFlags(options, ["--new-link"]);
-      const pendingCommand = pendingClaim ?? profileAuthCommand(agentCredentialStore, request);
+      const pendingCommand = pendingClaim ?? authCommand();
       if (options.has("--new-link")) {
         if (options.get("--new-link") !== "true") throw new Error("--new-link accepts only true");
         io.out(JSON.stringify(await pendingCommand.newLink(), null, 2));
         return 0;
       }
-      io.out(JSON.stringify(await pendingCommand.complete({ productApiBaseUrl: agentApiOrigin(apiUrl(environment)) }), null, 2));
+      io.out(JSON.stringify(await pendingCommand.complete({ productApiBaseUrl: agentApiOrigin(apiUrl(environment), environment) }), null, 2));
       return 0;
     }
     if (command[0] === "auth" && command[1] === "agent-register") {
       const options = readFlags(command.slice(2));
       onlyFlags(options, ["--email"]);
-      const productApiBaseUrl = agentApiOrigin(apiUrl(environment));
-      const authCommand = agentAuth ?? profileAuthCommand(agentCredentialStore, request);
-      const result = await authCommand.registerAndClaim({
+      const productApiBaseUrl = agentApiOrigin(apiUrl(environment), environment);
+      const registration = agentAuth ?? authCommand();
+      const result = await registration.registerAndClaim({
         loginHint: required(options, "--email"),
         productApiBaseUrl,
         onAwaitingUserCode: (receipt) => io.out(JSON.stringify(receipt, null, 2)),
@@ -200,7 +213,7 @@ export async function runCli(
       const options = readFlags(command.slice(1));
       onlyFlags(options, ["--app-url", "--project-name", "--input", "--workspace"]);
       const credential = await claimedAgentCredential(environment, baseUrl, agentCredentialStore, agentProtocol);
-      const receipt = await setupProject(new VenkatApi(baseUrl, credential, request, commandRuntime), {
+      const receipt = await setupProject(new VenkatApi(baseUrl, credential, request, commandRuntime, endpoints.appOrigin), {
         appUrl: required(options, "--app-url"),
         projectName: required(options, "--project-name"),
         test: jsonObject(required(options, "--input")),
@@ -219,7 +232,7 @@ export async function runCli(
         throw new Error(`Unknown command: api-keys ${action}`);
       }
       const token = requiredAccessToken(environment);
-      const api = new VenkatApi(baseUrl, token, request, commandRuntime);
+      const api = new VenkatApi(baseUrl, token, request, commandRuntime, endpoints.appOrigin);
       const options = readFlags(flags);
       const result = await executeApiKeys(api, action, options, credentialStore);
       io.out(JSON.stringify(result, null, 2));
@@ -238,7 +251,7 @@ export async function runCli(
     }
 
     const credential = await apiCredential(environment, baseUrl, credentialStore, agentCredentialStore, agentProtocol);
-    const api = new VenkatApi(baseUrl, credential, request, commandRuntime);
+    const api = new VenkatApi(baseUrl, credential, request, commandRuntime, endpoints.appOrigin);
     if (command[0] === "create" && command[1] === "test") {
       const options = readFlags(command.slice(2));
       onlyFlags(options, ["--project", "--input"]);
@@ -303,7 +316,7 @@ async function claimedAgentCredential(
 ): Promise<string | WorkosAgentAccessTokenProvider> {
   const injected = accessToken(environment);
   if (injected) return injected;
-  agentApiOrigin(baseUrl);
+  agentApiOrigin(baseUrl, environment);
   const credential = await store.get();
   if (!credential) throw new Error("No claimed QA.army agent identity is available; run qa-army auth agent-register first");
   return new WorkosAgentAccessTokenProvider(store, protocol, Date.now, credential);
@@ -357,14 +370,14 @@ async function apiCredential(
   }
   const injected = accessToken(environment);
   if (injected) return injected;
-  if (baseUrl !== QA_ARMY_API_ORIGIN) {
-    throw new Error(`Native credentials may only be sent to ${QA_ARMY_API_ORIGIN}; inject a credential explicitly for an alternate API`);
+  if (baseUrl !== agentEndpoints(environment).apiOrigin) {
+    throw new Error(`Native credentials may only be sent to ${agentEndpoints(environment).apiOrigin}; inject a credential explicitly for an alternate API`);
   }
   const stored = await profileStore.get();
   if (stored) return stored;
   const agentCredential = await agentStore.get();
   if (agentCredential) {
-    agentApiOrigin(baseUrl);
+    agentApiOrigin(baseUrl, environment);
     return new WorkosAgentAccessTokenProvider(agentStore, agentProtocol, Date.now, agentCredential);
   }
   throw new Error("No QA.army credential is available; run qa-army auth agent-register first");
@@ -663,7 +676,7 @@ function record(value: unknown, message: string): Record<string, unknown> {
 }
 
 function apiUrl(environment: Readonly<Record<string, string | undefined>>): string {
-  const raw = environment.QA_ARMY_API_URL ?? environment.VENKAT_API_URL ?? QA_ARMY_API_ORIGIN;
+  const raw = environment.QA_ARMY_API_URL ?? environment.VENKAT_API_URL ?? agentEndpoints(environment).apiOrigin;
   let parsed: URL;
   try { parsed = new URL(raw); } catch { throw new Error("QA_ARMY_API_URL must be a valid HTTPS URL"); }
   if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.search || parsed.hash) {
@@ -674,10 +687,9 @@ function apiUrl(environment: Readonly<Record<string, string | undefined>>): stri
   return parsed.origin;
 }
 
-function agentApiOrigin(baseUrl: string): string {
-  if (baseUrl !== QA_ARMY_API_ORIGIN) {
-    throw new Error(`Claimed agent identities may only be sent to ${QA_ARMY_API_ORIGIN}`);
-  }
+function agentApiOrigin(baseUrl: string, environment: Readonly<Record<string, string | undefined>>): string {
+  const { apiOrigin } = agentEndpoints(environment);
+  if (baseUrl !== apiOrigin) throw new Error(`Claimed agent identities may only be sent to ${apiOrigin}`);
   return baseUrl;
 }
 
@@ -697,7 +709,3 @@ function requiredRunBinding(environment: Readonly<Record<string, string | undefi
   return value;
 }
 
-function profileAuthCommand(store: AgentCredentialStore, request: typeof fetch): WorkosAgentAuthCommand {
-  return new WorkosAgentAuthCommand(undefined, store, undefined, undefined, request,
-    new NativePendingAgentClaimStore(store.location.account));
-}

@@ -839,3 +839,81 @@ function runObject(status: string) {
     cancellation_requested_at: null, completed_at: null, outcome_summary: null,
   };
 }
+
+describe("QA_ARMY_TEST_ENV endpoint override", () => {
+  const test = { QA_ARMY_TEST_ENV: "1", QA_ARMY_TEST_WORKOS_ISSUER: "https://staging-env-01.authkit.app",
+    QA_ARMY_TEST_API_ORIGIN: "https://api.staging.example.test", QA_ARMY_TEST_APP_ORIGIN: "https://app.staging.example.test" };
+
+  it("keeps production fixed unless QA_ARMY_TEST_ENV=1 and rejects production or partial test endpoints", async () => {
+    const { agentEndpoints, PRODUCTION_AGENT_ENDPOINTS } = await import("../src/agent-endpoints.js");
+    expect(agentEndpoints({})).toBe(PRODUCTION_AGENT_ENDPOINTS);
+    expect(() => agentEndpoints({ QA_ARMY_TEST_WORKOS_ISSUER: test.QA_ARMY_TEST_WORKOS_ISSUER })).toThrow("require QA_ARMY_TEST_ENV=1");
+    expect(agentEndpoints(test)).toEqual({ issuer: test.QA_ARMY_TEST_WORKOS_ISSUER, apiOrigin: test.QA_ARMY_TEST_API_ORIGIN,
+      appOrigin: test.QA_ARMY_TEST_APP_ORIGIN, test: true });
+    expect(() => agentEndpoints({ ...test, QA_ARMY_TEST_APP_ORIGIN: undefined })).toThrow("QA_ARMY_TEST_APP_ORIGIN");
+    expect(() => agentEndpoints({ ...test, QA_ARMY_TEST_WORKOS_ISSUER: PRODUCTION_AGENT_ENDPOINTS.issuer })).toThrow("never production");
+    expect(() => agentEndpoints({ ...test, QA_ARMY_TEST_API_ORIGIN: "https://api.qa.army" })).toThrow("never production");
+    expect(() => agentEndpoints({ ...test, QA_ARMY_TEST_WORKOS_ISSUER: "https://evil.example.test" })).toThrow("authkit.app");
+    expect(() => agentEndpoints({ ...test, QA_ARMY_TEST_API_ORIGIN: "http://api.staging.example.test" })).toThrow("HTTPS origin");
+  });
+
+  it("registers against the test issuer and accepts only the test claim origin", async () => {
+    const { WorkosAgentRegistrationClient } = await import("../src/workos-agent-registration.js");
+    const { agentEndpoints } = await import("../src/agent-endpoints.js");
+    const urls: string[] = [];
+    const body = (appOrigin: string) => JSON.stringify({ id: `agent_reg_${"R".repeat(26)}`, type: "service_auth",
+      claim: { token: `clm_${"C".repeat(26)}`, expires_at: "2099-01-01T00:00:00.000Z",
+        attempt: { verification_uri: `${appOrigin}/auth/agent/claim?token=cat_${"A".repeat(24)}`, expires_at: "2099-01-01T00:00:00.000Z" } } });
+    let origin = test.QA_ARMY_TEST_APP_ORIGIN;
+    const client = new WorkosAgentRegistrationClient(async (url) => { urls.push(String(url));
+      return new Response(body(origin), { status: 200, headers: { "content-type": "application/json" } }); }, 8_000, agentEndpoints(test));
+    expect((await client.register("person@example.com")).verificationUri).toContain(test.QA_ARMY_TEST_APP_ORIGIN);
+    expect(urls).toEqual([`${test.QA_ARMY_TEST_WORKOS_ISSUER}/agent/identity`]);
+    origin = "https://app.qa.army";
+    await expect(client.register("person@example.com")).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+
+  it("uses a separate keyring slot and the test API in test mode", async () => {
+    const out: string[] = [];
+    const pending = { start: vi.fn(), newLink: vi.fn(), complete: vi.fn(async () => ({ status: "AUTHENTICATED" })) };
+    expect(await runCli(["auth", "agent-claim"], test, { out: (v) => out.push(v), error: vi.fn() }, fetch, undefined, undefined,
+      undefined, undefined, undefined, undefined, pending as never)).toBe(0);
+    expect(pending.complete).toHaveBeenCalledWith({ productApiBaseUrl: test.QA_ARMY_TEST_API_ORIGIN });
+    const { TEST_ENV_IDENTITY_ACCOUNT } = await import("../src/agent-endpoints.js");
+    expect(TEST_ENV_IDENTITY_ACCOUNT).toBe("agent-identity.test-env");
+    const errors: string[] = [];
+    expect(await runCli(["auth", "agent-claim"], { QA_ARMY_TEST_API_ORIGIN: "https://x.example.test" },
+      { out: vi.fn(), error: (v) => errors.push(v) }, fetch, undefined, undefined, undefined, undefined, undefined, undefined, pending as never)).toBe(1);
+    expect(errors.join()).toContain("require QA_ARMY_TEST_ENV=1");
+  });
+
+  it("takes every origin from the CLI environment, not process.env (Bugbot HIGH)", async () => {
+    const { SystemVerificationUriOpener } = await import("../src/agent-auth-flow.js");
+    const portal = vi.fn(async () => undefined);
+    const opener = new SystemVerificationUriOpener("linux", undefined, portal, test.QA_ARMY_TEST_APP_ORIGIN);
+    await opener.open(`${test.QA_ARMY_TEST_APP_ORIGIN}/auth/agent/claim?token=cat_${"A".repeat(24)}`);
+    expect(portal).toHaveBeenCalledOnce();
+    await expect(opener.open(`https://app.qa.army/auth/agent/claim?token=cat_${"A".repeat(24)}`)).rejects.toThrow();
+    const { VenkatApi } = await import("../src/api.js");
+    expect(new VenkatApi(test.QA_ARMY_TEST_API_ORIGIN, "token", fetch, undefined, test.QA_ARMY_TEST_APP_ORIGIN).appOrigin).toBe(test.QA_ARMY_TEST_APP_ORIGIN);
+    expect(process.env.QA_ARMY_TEST_ENV).toBeUndefined();
+  });
+
+  it("namespaces profile API keys to test and never reads or deletes production slots in test mode (Bugbot HIGH)", async () => {
+    const { NativeApiKeyCredentialStore } = await import("../src/auth-store.js");
+    const { TEST_ENV_API_KEY_ACCOUNT } = await import("../src/agent-endpoints.js");
+    expect(new NativeApiKeyCredentialStore(async () => ({ getPassword: vi.fn(), setPassword: vi.fn(), deleteCredential: vi.fn() }),
+      TEST_ENV_API_KEY_ACCOUNT).location).toEqual({ service: "qa.army.cli", account: "profile-api-key.test-env" });
+    const out: string[] = [];
+    const pending = { start: vi.fn(), newLink: vi.fn(), complete: vi.fn(), discardPending: vi.fn(async () => false) };
+    const agent = { location: { service: "qa.army.cli", account: "agent-identity.test-env" } as const,
+      get: vi.fn(async () => undefined), set: vi.fn(), delete: vi.fn(async () => false) };
+    const profile = { location: { service: "qa.army.cli", account: TEST_ENV_API_KEY_ACCOUNT } as const,
+      get: vi.fn(async () => undefined), set: vi.fn(), delete: vi.fn(async () => false) };
+    expect(await runCli(["auth", "logout"], test, { out: (v) => out.push(v), error: vi.fn() }, fetch, undefined, undefined,
+      profile as never, undefined, agent as never, undefined, pending as never)).toBe(0);
+    expect(JSON.parse(out[0]!).credential_stores.map((store: { account: string }) => store.account))
+      .toEqual(["profile-api-key.test-env", "agent-identity.test-env"]);
+  });
+});
+

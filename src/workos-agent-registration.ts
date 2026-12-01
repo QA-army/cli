@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 import type { AgentCredential } from "./agent-auth-store.js";
 
-export const WORKOS_AGENT_ISSUER = "https://heavenly-experience-04.authkit.app";
-const productClaimOrigin = "https://app.qa.army";
+import { PRODUCTION_AGENT_ENDPOINTS, type AgentEndpoints } from "./agent-endpoints.js";
+
+export const WORKOS_AGENT_ISSUER = PRODUCTION_AGENT_ENDPOINTS.issuer;
 const maximumResponseBytes = 32 * 1024;
 const registrationPattern = /^agent_reg_[A-Za-z0-9]{20,64}$/;
 const claimTokenPattern = /^clm_[A-Za-z0-9_-]{20,128}$/;
@@ -54,21 +55,22 @@ export class WorkosAgentRegistrationClient implements AgentRegistrationProtocol 
   constructor(
     private readonly request: FetchLike = fetch,
     private readonly timeoutMs = 8_000,
+    private readonly endpoints: AgentEndpoints = PRODUCTION_AGENT_ENDPOINTS,
   ) {}
 
   async register(loginHint: string): Promise<AgentRegistration> {
     const email = canonicalEmail(loginHint);
     if (!email) throw new AgentRegistrationError("INVALID_INPUT", null);
-    const payload = await this.jsonRequest(`${WORKOS_AGENT_ISSUER}/agent/identity`, {
+    const payload = await this.jsonRequest(`${this.endpoints.issuer}/agent/identity`, {
       type: "service_auth",
       login_hint: email,
     }, "register");
-    return parseRegistration(payload);
+    return parseRegistration(payload, this.endpoints.appOrigin);
   }
 
   async completeClaim(registration: AgentRegistration, userCode: string): Promise<AgentCredential> {
     if (!userCodePattern.test(userCode)) throw new AgentRegistrationError("INVALID_INPUT", null);
-    const payload = await this.jsonRequest(`${WORKOS_AGENT_ISSUER}/agent/identity/claim/complete`, {
+    const payload = await this.jsonRequest(`${this.endpoints.issuer}/agent/identity/claim/complete`, {
       claim_token: registration.claimToken,
       user_code: userCode,
     }, "complete");
@@ -78,14 +80,14 @@ export class WorkosAgentRegistrationClient implements AgentRegistrationProtocol 
   async restartClaim(registration: AgentRegistration, loginHint: string): Promise<AgentRegistration> {
     const email = canonicalEmail(loginHint);
     if (!email || !claimTokenPattern.test(registration.claimToken)) throw new AgentRegistrationError("INVALID_INPUT", null);
-    const payload = await this.jsonRequest(`${WORKOS_AGENT_ISSUER}/agent/identity/claim`, {
+    const payload = await this.jsonRequest(`${this.endpoints.issuer}/agent/identity/claim`, {
       type: "service_auth",
       claim_token: registration.claimToken,
       login_hint: email,
     }, "complete");
     const body = record(payload);
     const attempt = record(body.attempt);
-    const verificationUri = typeof attempt.verification_uri === "string" ? validVerificationUri(attempt.verification_uri) : undefined;
+    const verificationUri = typeof attempt.verification_uri === "string" ? validVerificationUri(attempt.verification_uri, this.endpoints.appOrigin) : undefined;
     if (body.id !== registration.registrationId || !verificationUri || !validTimestamp(attempt.expires_at)) {
       throw new AgentRegistrationError("INVALID_RESPONSE", 200);
     }
@@ -100,7 +102,7 @@ export class WorkosAgentRegistrationClient implements AgentRegistrationProtocol 
       grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
       assertion,
     });
-    const payload = await this.requestOnce(`${WORKOS_AGENT_ISSUER}/oauth2/token`, {
+    const payload = await this.requestOnce(`${this.endpoints.issuer}/oauth2/token`, {
       method: "POST",
       headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
       body: form.toString(),
@@ -112,7 +114,7 @@ export class WorkosAgentRegistrationClient implements AgentRegistrationProtocol 
     if (!/^[A-Za-z0-9._~-]{20,4096}$/.test(refreshToken)) {
       throw new AgentRegistrationError("INVALID_INPUT", null);
     }
-    const payload = await this.jsonRequest(`${WORKOS_AGENT_ISSUER}/agent/identity`, {
+    const payload = await this.jsonRequest(`${this.endpoints.issuer}/agent/identity`, {
       type: "refresh",
       refresh_token: refreshToken,
     }, "refresh");
@@ -148,7 +150,7 @@ export class WorkosAgentRegistrationClient implements AgentRegistrationProtocol 
 
 type RequestPhase = "register" | "complete" | "exchange" | "refresh";
 
-function parseRegistration(value: unknown): AgentRegistration {
+function parseRegistration(value: unknown, appOrigin: string): AgentRegistration {
   const body = record(value);
   const claim = record(body.claim);
   const attempt = record(claim.attempt);
@@ -157,7 +159,7 @@ function parseRegistration(value: unknown): AgentRegistration {
     typeof claim.token !== "string" || !claimTokenPattern.test(claim.token) || !validTimestamp(claim.expires_at) ||
     typeof attempt.verification_uri !== "string" || !validTimestamp(attempt.expires_at)
   ) throw new AgentRegistrationError("INVALID_RESPONSE", 200);
-  const verificationUri = validVerificationUri(attempt.verification_uri);
+  const verificationUri = validVerificationUri(attempt.verification_uri, appOrigin);
   if (!verificationUri) throw new AgentRegistrationError("INVALID_RESPONSE", 200);
   return {
     registrationId: body.id,
@@ -218,14 +220,14 @@ function parseAccessToken(value: unknown): ExchangedAgentToken {
   return { accessToken: body.access_token, expiresIn: body.expires_in };
 }
 
-function validVerificationUri(value: string): string | undefined {
+function validVerificationUri(value: string, appOrigin: string): string | undefined {
   let uri: URL;
   try {
     uri = new URL(value);
   } catch {
     return undefined;
   }
-  if (uri.origin !== productClaimOrigin || uri.pathname !== "/auth/agent/claim" || uri.hash) return undefined;
+  if (uri.origin !== appOrigin || uri.pathname !== "/auth/agent/claim" || uri.hash) return undefined;
   const token = uri.searchParams.get("token");
   if (uri.searchParams.size !== 1 || !token || !attemptTokenPattern.test(token)) return undefined;
   return uri.toString();

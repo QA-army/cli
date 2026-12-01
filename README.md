@@ -168,6 +168,14 @@ letters, digits, `-`, `_`) to use `agent-identity.<name>` for a second agent or
 project on the same machine. Registration never overwrites a slot that already
 holds an identity; use another profile or `qa-army auth logout` first.
 
+QA.army's own automated tests can target a separate WorkOS environment and API
+so they never use production registrations. Set `QA_ARMY_TEST_ENV=1` together
+with `QA_ARMY_TEST_WORKOS_ISSUER` (a `*.authkit.app` origin),
+`QA_ARMY_TEST_API_ORIGIN` and `QA_ARMY_TEST_APP_ORIGIN`. All three are required,
+none may be a production origin, and the identity uses its own keyring slot
+`agent-identity.test-env`. Without `QA_ARMY_TEST_ENV=1` any `QA_ARMY_TEST_*`
+variable is an error, so production endpoints can never be redirected.
+
 `qa-army status --json` reports the selected credential source without printing
 its secret. Existing governed `QA_ARMY_API_KEY`, `QA_ARMY_ACCESS_TOKEN` /
 `VENKAT_ACCESS_TOKEN` injection and native profile keys remain supported; no
