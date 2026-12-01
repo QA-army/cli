@@ -603,7 +603,7 @@ describe("QA.army WorkOS agent registration command", () => {
     const output: string[] = [];
     const pending = { start: vi.fn(), newLink: vi.fn(), complete: vi.fn(), pendingStatus: vi.fn(async () => ({
       registration_id: `agent_reg_${"R".repeat(26)}`, expires_at: "2026-09-08T17:30:00.000Z",
-      claim_expires_at: "2026-09-08T18:00:00.000Z", link_expired: true })) };
+      claim_expires_at: "2026-09-08T18:00:00.000Z", link_expired: true, registration_expired: false })) };
     const profile = { location: { service: "qa.army.cli", account: "profile-api-key" } as const,
       get: vi.fn(async () => undefined), set: vi.fn(), delete: vi.fn() };
     const agent = { location: { service: "qa.army.cli", account: "agent-identity" } as const,
@@ -612,6 +612,12 @@ describe("QA.army WorkOS agent registration command", () => {
       profile, undefined, agent, undefined, pending)).toBe(1);
     expect(JSON.parse(output[0]!)).toMatchObject({ authenticated: false, source: "none",
       pending_agent_claim: { link_expired: true, next: "qa-army auth agent-claim --new-link true" } });
+    pending.pendingStatus.mockResolvedValueOnce({ registration_id: `agent_reg_${"R".repeat(26)}`, expires_at: "2026-09-08T17:30:00.000Z",
+      claim_expires_at: "2026-09-08T18:00:00.000Z", link_expired: true, registration_expired: true });
+    output.length = 0;
+    expect(await runCli(["status"], {}, { out: (v) => output.push(v), error: vi.fn() }, fetch, undefined, undefined,
+      profile, undefined, agent, undefined, pending)).toBe(1);
+    expect(JSON.parse(output[0]!).pending_agent_claim.next).toMatch(/^qa-army auth agent-register --email .* --print-link/);
   });
 
   it("an invalid QA_ARMY_PROFILE never breaks help and fails commands with a clear error (AO-3)", async () => {

@@ -257,7 +257,7 @@ describe("relayable claim link for remote, CI and sandboxed agents (AO-1, AO-4)"
       await expect(command.start({ loginHint: "other@example.com" })).rejects.toThrow("different email");
       vi.setSystemTime(new Date("2026-09-08T17:31:00.000Z"));
       await expect(command.start({ loginHint: "person@example.com" })).rejects.toThrow("--new-link true");
-      expect(await command.pendingStatus()).toMatchObject({ registration_id: registrationId, link_expired: true });
+      expect(await command.pendingStatus()).toMatchObject({ registration_id: registrationId, link_expired: true, registration_expired: false });
       vi.setSystemTime(new Date("2026-09-08T18:01:00.000Z"));
       await command.start({ loginHint: "person@example.com" });
       expect(f.protocol.register).toHaveBeenCalledTimes(2);
