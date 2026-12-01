@@ -213,6 +213,7 @@ function fakeApi(operation: ReturnType<typeof vi.fn>, reused: boolean, runId = i
   const running = run("RUNNING", runId);
   const passed = { ...run("PASSED", runId), completed_at: "2026-09-09T13:01:00.000Z", outcome_summary: "All enabled saved-Test steps passed." };
   return {
+    appOrigin: "https://app.qa.army",
     operation,
     create: vi.fn().mockResolvedValue(ready),
     start: vi.fn().mockResolvedValue(running),

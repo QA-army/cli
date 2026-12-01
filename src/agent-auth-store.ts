@@ -10,7 +10,7 @@ export const QA_ARMY_AGENT_IDENTITY_ACCOUNT = "agent-identity";
 
 export interface AgentCredentialStoreLocation {
   readonly service: typeof QA_ARMY_CREDENTIAL_SERVICE;
-  readonly account: typeof QA_ARMY_AGENT_IDENTITY_ACCOUNT;
+  readonly account: string;
 }
 
 export interface AgentCredential {
@@ -30,12 +30,13 @@ export interface AgentCredentialStore {
 }
 
 export class NativeAgentCredentialStore implements AgentCredentialStore {
-  readonly location = {
-    service: QA_ARMY_CREDENTIAL_SERVICE,
-    account: QA_ARMY_AGENT_IDENTITY_ACCOUNT,
-  } as const;
+  readonly location: AgentCredentialStoreLocation;
+  private readonly entry: NativeKeyringEntryFactory;
 
-  constructor(private readonly entry: NativeKeyringEntryFactory = nativeAgentEntry) {}
+  constructor(entry?: NativeKeyringEntryFactory, account: string = QA_ARMY_AGENT_IDENTITY_ACCOUNT) {
+    this.location = { service: QA_ARMY_CREDENTIAL_SERVICE, account };
+    this.entry = entry ?? (() => nativeAgentEntry(account));
+  }
 
   withCredentialLock<T>(work: () => Promise<T>): Promise<T> { return withAgentCredentialLock(work); }
 
@@ -90,7 +91,7 @@ function validTimestamp(value: unknown): value is string {
   return typeof value === "string" && value.length <= 64 && !Number.isNaN(Date.parse(value));
 }
 
-async function nativeAgentEntry(): Promise<NativeKeyringEntry> {
+async function nativeAgentEntry(account: string): Promise<NativeKeyringEntry> {
   const { AsyncEntry } = await import("@napi-rs/keyring");
-  return new AsyncEntry(QA_ARMY_CREDENTIAL_SERVICE, QA_ARMY_AGENT_IDENTITY_ACCOUNT);
+  return new AsyncEntry(QA_ARMY_CREDENTIAL_SERVICE, account);
 }

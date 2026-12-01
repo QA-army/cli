@@ -212,3 +212,76 @@ function successfulLauncher(
     }) as unknown as StdinOnlyChildProcess;
   };
 }
+
+describe("relayable claim link for remote, CI and sandboxed agents (AO-1, AO-4)", () => {
+  function pendingStore() {
+    let value: unknown;
+    return {
+      get: vi.fn(async () => value as never),
+      set: vi.fn(async (next: unknown) => { value = next; }),
+      delete: vi.fn(async () => { const had = value !== undefined; value = undefined; return had; }),
+    };
+  }
+
+  it("prints the full link without opening a browser, then completes once from the relayed code", async () => {
+    const f = fixture();
+    const pending = pendingStore();
+    const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.codeReader, f.opener, f.request, pending);
+    const link = await command.start({ loginHint: "Person@Example.com" });
+    expect(link).toMatchObject({
+      status: "AWAITING_USER_CODE", registration_id: registrationId,
+      verification_uri: `https://app.qa.army/auth/agent/claim?token=${attemptToken}`,
+      expires_at: "2026-09-08T17:30:00.000Z", claim_expires_at: "2026-09-08T18:00:00.000Z",
+    });
+    expect(JSON.stringify(link)).not.toContain(claimToken);
+    expect(f.opener.open).not.toHaveBeenCalled();
+    expect(pending.set).toHaveBeenCalledWith(expect.objectContaining({ loginHint: "person@example.com" }));
+
+    const receipt = await command.complete({ productApiBaseUrl: "https://api.qa.army" });
+    expect(receipt).toMatchObject({ status: "AUTHENTICATED", registration_id: registrationId, qa_user_id: qaUserId });
+    expect(f.protocol.completeClaim).toHaveBeenCalledOnce();
+    expect(pending.delete).toHaveBeenCalledOnce();
+    await expect(command.complete({ productApiBaseUrl: "https://api.qa.army" })).rejects.toThrow("No pending agent claim");
+    expect(f.protocol.completeClaim).toHaveBeenCalledOnce();
+  });
+
+  it("reuses a live pending link instead of orphaning one already sent", async () => {
+    vi.useFakeTimers({ now: new Date("2026-09-08T17:10:00.000Z") });
+    try {
+      const f = fixture();
+      const pending = pendingStore();
+      const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.codeReader, f.opener, f.request, pending);
+      const first = await command.start({ loginHint: "person@example.com" });
+      expect(await command.start({ loginHint: "person@example.com" })).toEqual(first);
+      expect(f.protocol.register).toHaveBeenCalledOnce();
+      await expect(command.start({ loginHint: "other@example.com" })).rejects.toThrow("different email");
+      vi.setSystemTime(new Date("2026-09-08T17:31:00.000Z"));
+      await expect(command.start({ loginHint: "person@example.com" })).rejects.toThrow("--new-link true");
+      expect(await command.pendingStatus()).toMatchObject({ registration_id: registrationId, link_expired: true, registration_expired: false });
+      vi.setSystemTime(new Date("2026-09-08T18:01:00.000Z"));
+      await command.start({ loginHint: "person@example.com" });
+      expect(f.protocol.register).toHaveBeenCalledTimes(2);
+      expect(await command.discardPending()).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("issues a fresh link for the same registration after the attempt expires", async () => {
+    vi.useFakeTimers({ now: new Date("2026-09-08T17:40:00.000Z") });
+    try {
+      const f = fixture();
+      const fresh = `cat_${"N".repeat(24)}`;
+      const restartClaim = vi.fn(async (registration: { claimToken: string }) => ({
+        ...(await f.protocol.register("person@example.com")), claimToken: registration.claimToken,
+        verificationUri: `https://app.qa.army/auth/agent/claim?token=${fresh}`, verificationExpiresAt: "2026-09-08T17:45:00.000Z",
+      }));
+      const pending = pendingStore();
+      const command = new WorkosAgentAuthCommand({ ...f.protocol, restartClaim }, f.store, f.codeReader, f.opener, f.request, pending);
+      await command.start({ loginHint: "person@example.com" });
+      const link = await command.newLink();
+      expect(restartClaim).toHaveBeenCalledWith(expect.objectContaining({ claimToken }), "person@example.com");
+      expect(link.verification_uri).toContain(fresh);
+      vi.setSystemTime(new Date("2026-09-08T18:00:01.000Z"));
+      await expect(command.newLink()).rejects.toThrow("registration expired");
+    } finally { vi.useRealTimers(); }
+  });
+});

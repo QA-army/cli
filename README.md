@@ -147,6 +147,13 @@ To revisit a saved set, select its date in Memory, use CLI `memories questions -
 
 ## Test management and credentials
 
+Remote, CI or sandboxed agents whose user is not at the machine run
+`qa-army auth agent-register --email you@example.com --print-link`, send the
+printed `verification_uri`, then run `qa-army auth agent-claim` and enter the
+relayed code on stdin. The claim attempt is short-lived (see `expires_at`);
+`qa-army auth agent-claim --new-link true` prints a fresh link for the same
+registration until `claim_expires_at`.
+
 Group and Test management use the same claimed WorkOS agent identity as setup.
 Run `qa-army auth agent-register` once; the server binds that identity to the
 claiming user's current Workspace membership. It can create/read/update Tests,
@@ -154,6 +161,14 @@ manage Test Groups, and create/start/cancel Runs and inspect evidence. This does
 not grant Test deletion, Test Account secrets, billing, member administration or
 other owner-only operations. Never copy browser session credentials or put
 secrets in Test instructions.
+
+QA.army's own automated tests can target a separate WorkOS environment and API
+so they never use production registrations. Set `QA_ARMY_TEST_ENV=1` together
+with `QA_ARMY_TEST_WORKOS_ISSUER` (a `*.authkit.app` origin),
+`QA_ARMY_TEST_API_ORIGIN` and `QA_ARMY_TEST_APP_ORIGIN`. All three are required,
+none may be a production origin, and the identity uses its own keyring slot
+`agent-identity.test-env`. Without `QA_ARMY_TEST_ENV=1` any `QA_ARMY_TEST_*`
+variable is an error, so production endpoints can never be redirected.
 
 `qa-army status --json` reports the selected credential source without printing
 its secret. Existing governed `QA_ARMY_API_KEY`, `QA_ARMY_ACCESS_TOKEN` /
