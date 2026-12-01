@@ -284,8 +284,10 @@ async function authenticationStatus(
   // A claim in flight is reported so a status -> agent-register loop never orphans a sent link.
   const pending = source === "none" && pendingClaim?.pendingStatus ? await pendingClaim.pendingStatus() : undefined;
   io.out(JSON.stringify({ authenticated: source !== "none", source, credential_store: location,
-    ...(pending ? { pending_agent_claim: { ...pending, next: pending.link_expired
-      ? "qa-army auth agent-claim --new-link true" : "qa-army auth agent-claim (enter the relayed code)" } } : {}) }, null, 2));
+    ...(pending ? { pending_agent_claim: { ...pending, next: pending.registration_expired
+      ? "qa-army auth agent-register --email <login-email> --print-link (the registration expired; this starts a new one)"
+      : pending.link_expired
+        ? "qa-army auth agent-claim --new-link true" : "qa-army auth agent-claim (enter the relayed code)" } } : {}) }, null, 2));
   return source === "none" ? 1 : 0;
 }
 

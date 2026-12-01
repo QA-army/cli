@@ -57,6 +57,7 @@ export interface PendingClaimStatus {
   readonly expires_at: string;
   readonly claim_expires_at: string;
   readonly link_expired: boolean;
+  readonly registration_expired: boolean;
 }
 
 export interface PendingClaimCommand {
@@ -125,6 +126,7 @@ export class WorkosAgentAuthCommand implements AgentAuthCommand {
       expires_at: current.registration.verificationExpiresAt,
       claim_expires_at: current.registration.claimExpiresAt,
       link_expired: Date.parse(current.registration.verificationExpiresAt) <= Date.now(),
+      registration_expired: Date.parse(current.registration.claimExpiresAt) <= Date.now(),
     };
   }
 
