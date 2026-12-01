@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repository = "QA-army/cli";
-const requiredAppId = 4409778;
+const requiredJobs = ["validate (ubuntu-24.04)", "validate (macos-14)", "validate (windows-2022)"];
 
 function requireMatch(condition, message) {
   if (!condition) throw new Error(message);
@@ -24,7 +24,6 @@ export async function prepareRelease({ tag, registration, destination, readGithu
   const version = match[1];
   requireMatch(registration?.repository === repository && registration.tag === tag &&
     Number.isSafeInteger(registration.pr) && registration.pr > 0 &&
-    Number.isSafeInteger(registration.checkRunId) && registration.checkRunId > 0 &&
     /^[a-f0-9]{40}$/.test(registration.head) && /^[a-f0-9]{64}$/.test(registration.archiveSha256),
     "The release environment must contain the reviewed package registration.");
 
@@ -37,14 +36,20 @@ export async function prepareRelease({ tag, registration, destination, readGithu
     pull.head.sha === registration.head && pull.merge_commit_sha === tagged.sha,
     "Tag the merged, registered PR before publishing.");
 
-  const latest = readGithub(`/commits/${registration.head}/check-runs?check_name=QA.army&app_id=${requiredAppId}&filter=latest&per_page=100`);
-  requireMatch(latest.total_count === 1 && latest.check_runs?.length === 1 &&
-    latest.check_runs[0].id === registration.checkRunId,
-    "The registered QA.army check must still be the current check for this head.");
-  const check = readGithub("/check-runs/" + registration.checkRunId);
-  requireMatch(check.app?.id === requiredAppId && check.name === "QA.army" &&
-    check.head_sha === registration.head && check.status === "completed" && check.conclusion === "success",
-    "The registered PR head must have a successful QA.army App check.");
+  const runs = readGithub(`/actions/workflows/validate.yml/runs?head_sha=${registration.head}&event=push&per_page=1`);
+  const validation = runs.workflow_runs?.[0];
+  requireMatch(Number.isSafeInteger(validation?.id) && validation.id > 0 &&
+    validation.path === ".github/workflows/validate.yml" && validation.event === "push" &&
+    validation.repository?.full_name === repository && validation.head_repository?.full_name === repository &&
+    validation.head_sha === registration.head && validation.status === "completed" && validation.conclusion === "success",
+    "The latest Validate push run must have passed on the registered PR head.");
+
+  const validationJobs = readGithub(`/actions/runs/${validation.id}/jobs?filter=latest&per_page=100`);
+  requireMatch(validationJobs.jobs?.length === validationJobs.total_count && requiredJobs.every((name) => {
+    const matching = validationJobs.jobs.filter((job) => job.name === name);
+    return matching.length === 1 && matching[0].head_sha === registration.head &&
+      matching[0].status === "completed" && matching[0].conclusion === "success";
+  }), "All required CLI Validate jobs must pass on the registered PR head.");
 
   const filename = "qa-army-" + version + ".tgz";
   const url = `https://github.com/${repository}/releases/download/${tag}/${filename}`;
