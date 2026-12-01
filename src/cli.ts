@@ -6,10 +6,10 @@ import {
   type ApiKeyCredentialStore,
   validApiKey,
 } from "./auth-store.js";
-import { WorkosAgentAuthCommand, type AgentAuthCommand, type PendingClaimCommand } from "./agent-auth-flow.js";
+import { SystemVerificationUriOpener, WorkosAgentAuthCommand, type AgentAuthCommand, type PendingClaimCommand } from "./agent-auth-flow.js";
 import { NativeAgentCredentialStore, type AgentCredentialStore } from "./agent-auth-store.js";
 import { NativePendingAgentClaimStore } from "./agent-pending-claim.js";
-import { TEST_ENV_IDENTITY_ACCOUNT, agentEndpoints } from "./agent-endpoints.js";
+import { TEST_ENV_API_KEY_ACCOUNT, TEST_ENV_IDENTITY_ACCOUNT, agentEndpoints } from "./agent-endpoints.js";
 import { WorkosAgentAccessTokenProvider } from "./agent-access-token.js";
 import { WorkosAgentRegistrationClient, type AgentRegistrationProtocol } from "./workos-agent-registration.js";
 import { downloadEvidence } from "./evidence-download.js";
@@ -78,7 +78,7 @@ export async function runCli(
   request: typeof fetch = fetch,
   runWeb: RunWebTransport = new ExecutorInlineFunctionOnlyTransport(),
   commandRuntime?: CommandRuntime,
-  credentialStore: ApiKeyCredentialStore = new NativeApiKeyCredentialStore(),
+  credentialStoreOverride?: ApiKeyCredentialStore,
   agentAuth?: AgentAuthCommand,
   agentCredentialStoreOverride?: AgentCredentialStore,
   agentProtocolOverride?: AgentRegistrationProtocol,
@@ -139,10 +139,14 @@ export async function runCli(
     }
     // Test endpoints apply only with QA_ARMY_TEST_ENV=1 and use their own keyring slot.
     const endpoints = agentEndpoints(environment);
+    // In test mode every native credential slot is namespaced to test; production keys are never read or deleted.
+    const credentialStore = credentialStoreOverride
+      ?? new NativeApiKeyCredentialStore(undefined, endpoints.test ? TEST_ENV_API_KEY_ACCOUNT : undefined);
     const agentCredentialStore = agentCredentialStoreOverride
       ?? new NativeAgentCredentialStore(undefined, endpoints.test ? TEST_ENV_IDENTITY_ACCOUNT : undefined);
     const agentProtocol = agentProtocolOverride ?? new WorkosAgentRegistrationClient(request, undefined, endpoints);
-    const authCommand = () => new WorkosAgentAuthCommand(agentProtocol, agentCredentialStore, undefined, undefined, request,
+    const authCommand = () => new WorkosAgentAuthCommand(agentProtocol, agentCredentialStore, undefined,
+      new SystemVerificationUriOpener(undefined, undefined, undefined, endpoints.appOrigin), request,
       new NativePendingAgentClaimStore(agentCredentialStore.location.account), endpoints);
     if (command[0] === "auth" && command.length === 1) {
       io.out(helpText(["auth"]));
@@ -205,7 +209,7 @@ export async function runCli(
       const options = readFlags(command.slice(1));
       onlyFlags(options, ["--app-url", "--project-name", "--input", "--workspace"]);
       const credential = await claimedAgentCredential(environment, baseUrl, agentCredentialStore, agentProtocol);
-      const receipt = await setupProject(new VenkatApi(baseUrl, credential, request, commandRuntime), {
+      const receipt = await setupProject(new VenkatApi(baseUrl, credential, request, commandRuntime, endpoints.appOrigin), {
         appUrl: required(options, "--app-url"),
         projectName: required(options, "--project-name"),
         test: jsonObject(required(options, "--input")),
@@ -224,7 +228,7 @@ export async function runCli(
         throw new Error(`Unknown command: api-keys ${action}`);
       }
       const token = requiredAccessToken(environment);
-      const api = new VenkatApi(baseUrl, token, request, commandRuntime);
+      const api = new VenkatApi(baseUrl, token, request, commandRuntime, endpoints.appOrigin);
       const options = readFlags(flags);
       const result = await executeApiKeys(api, action, options, credentialStore);
       io.out(JSON.stringify(result, null, 2));
@@ -243,7 +247,7 @@ export async function runCli(
     }
 
     const credential = await apiCredential(environment, baseUrl, credentialStore, agentCredentialStore, agentProtocol);
-    const api = new VenkatApi(baseUrl, credential, request, commandRuntime);
+    const api = new VenkatApi(baseUrl, credential, request, commandRuntime, endpoints.appOrigin);
     if (command[0] === "create" && command[1] === "test") {
       const options = readFlags(command.slice(2));
       onlyFlags(options, ["--project", "--input"]);

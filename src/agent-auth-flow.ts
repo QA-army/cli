@@ -11,7 +11,7 @@ import {
   type AgentRegistrationProtocol,
 } from "./workos-agent-registration.js";
 import { openLinuxDesktopPortal } from "./linux-desktop-portal.js";
-import { PRODUCTION_AGENT_ENDPOINTS, acceptedAppOrigin, type AgentEndpoints } from "./agent-endpoints.js";
+import { PRODUCTION_AGENT_ENDPOINTS, type AgentEndpoints } from "./agent-endpoints.js";
 import { NativePendingAgentClaimStore, type PendingAgentClaimStore } from "./agent-pending-claim.js";
 
 const userCodePattern = /^[A-Z0-9]{4,8}(?:-[A-Z0-9]{4,8})?$/;
@@ -252,10 +252,11 @@ export class SystemVerificationUriOpener implements VerificationUriOpener {
     private readonly platform = process.platform,
     private readonly launcher: StdinOnlyProcessLauncher = launchStdinOnly,
     private readonly linuxPortal: LinuxPortalOpenUri = openLinuxDesktopPortal,
+    private readonly appOrigin: string = PRODUCTION_AGENT_ENDPOINTS.appOrigin,
   ) {}
 
   async open(uri: string): Promise<void> {
-    const target = validatedVerificationUri(uri);
+    const target = validatedVerificationUri(uri, this.appOrigin);
     if (this.platform === "linux") {
       try {
         await this.linuxPortal(target.toString());
@@ -356,7 +357,7 @@ function validatedVerificationUri(value: string, appOrigin: string = PRODUCTION_
     throw new Error("WorkOS returned an invalid verification link");
   }
   if (
-    (uri.origin !== appOrigin && !acceptedAppOrigin(uri.origin)) || uri.pathname !== "/auth/agent/claim" || uri.hash ||
+    uri.origin !== appOrigin || uri.pathname !== "/auth/agent/claim" || uri.hash ||
     uri.searchParams.size !== 1 || !/^(?:cat_|att_|cla_tkn_)[A-Za-z0-9_-]{20,128}$/.test(uri.searchParams.get("token") ?? "")
   ) throw new Error("WorkOS returned an invalid verification link");
   return uri;

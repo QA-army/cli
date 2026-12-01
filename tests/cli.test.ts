@@ -878,5 +878,34 @@ describe("QA_ARMY_TEST_ENV endpoint override", () => {
       { out: vi.fn(), error: (v) => errors.push(v) }, fetch, undefined, undefined, undefined, undefined, undefined, undefined, pending as never)).toBe(1);
     expect(errors.join()).toContain("require QA_ARMY_TEST_ENV=1");
   });
+
+  it("takes every origin from the CLI environment, not process.env (Bugbot HIGH)", async () => {
+    const { SystemVerificationUriOpener } = await import("../src/agent-auth-flow.js");
+    const portal = vi.fn(async () => undefined);
+    const opener = new SystemVerificationUriOpener("linux", undefined, portal, test.QA_ARMY_TEST_APP_ORIGIN);
+    await opener.open(`${test.QA_ARMY_TEST_APP_ORIGIN}/auth/agent/claim?token=cat_${"A".repeat(24)}`);
+    expect(portal).toHaveBeenCalledOnce();
+    await expect(opener.open(`https://app.qa.army/auth/agent/claim?token=cat_${"A".repeat(24)}`)).rejects.toThrow();
+    const { VenkatApi } = await import("../src/api.js");
+    expect(new VenkatApi(test.QA_ARMY_TEST_API_ORIGIN, "token", fetch, undefined, test.QA_ARMY_TEST_APP_ORIGIN).appOrigin).toBe(test.QA_ARMY_TEST_APP_ORIGIN);
+    expect(process.env.QA_ARMY_TEST_ENV).toBeUndefined();
+  });
+
+  it("namespaces profile API keys to test and never reads or deletes production slots in test mode (Bugbot HIGH)", async () => {
+    const { NativeApiKeyCredentialStore } = await import("../src/auth-store.js");
+    const { TEST_ENV_API_KEY_ACCOUNT } = await import("../src/agent-endpoints.js");
+    expect(new NativeApiKeyCredentialStore(async () => ({ getPassword: vi.fn(), setPassword: vi.fn(), deleteCredential: vi.fn() }),
+      TEST_ENV_API_KEY_ACCOUNT).location).toEqual({ service: "qa.army.cli", account: "profile-api-key.test-env" });
+    const out: string[] = [];
+    const pending = { start: vi.fn(), newLink: vi.fn(), complete: vi.fn(), discardPending: vi.fn(async () => false) };
+    const agent = { location: { service: "qa.army.cli", account: "agent-identity.test-env" } as const,
+      get: vi.fn(async () => undefined), set: vi.fn(), delete: vi.fn(async () => false) };
+    const profile = { location: { service: "qa.army.cli", account: TEST_ENV_API_KEY_ACCOUNT } as const,
+      get: vi.fn(async () => undefined), set: vi.fn(), delete: vi.fn(async () => false) };
+    expect(await runCli(["auth", "logout"], test, { out: (v) => out.push(v), error: vi.fn() }, fetch, undefined, undefined,
+      profile as never, undefined, agent as never, undefined, pending as never)).toBe(0);
+    expect(JSON.parse(out[0]!).credential_stores.map((store: { account: string }) => store.account))
+      .toEqual(["profile-api-key.test-env", "agent-identity.test-env"]);
+  });
 });
 

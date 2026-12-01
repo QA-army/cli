@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { acceptedAppOrigin } from "./agent-endpoints.js";
+import { PRODUCTION_AGENT_ENDPOINTS } from "./agent-endpoints.js";
 import { evidenceMetadata } from "./evidence-metadata.js";
 export interface RunReceipt {
   readonly id: string;
@@ -53,6 +53,8 @@ export class VenkatApi {
     private readonly credential: string | ApiAccessTokenProvider,
     private readonly request: typeof fetch = fetch,
     private readonly commandRuntime: CommandRuntime = defaultCommandRuntime,
+    /** The only app origin accepted in returned run/dashboard links (test env or production). */
+    readonly appOrigin: string = PRODUCTION_AGENT_ENDPOINTS.appOrigin,
   ) {}
 
   async create(testId: string): Promise<RunReceipt> {
@@ -139,11 +141,11 @@ export class VenkatApi {
     return /^\/v1\/runs\/run_[a-f0-9]{32}\/evidence$/.test(path)
       ? evidenceMetadata(payload,path.split("/")[3]!)
       : path.startsWith("/v1/runs?")
-      ? parseRunList(payload, new URL(url).searchParams.get("trigger"))
+      ? parseRunList(payload, new URL(url).searchParams.get("trigger"), this.appOrigin)
       : path.includes("/events?")
-      ? parseWatch(payload)
+      ? parseWatch(payload, this.appOrigin)
       : path === "/v1/runs" || path.startsWith("/v1/runs/")
-      ? parseRun(record(payload).run)
+      ? parseRun(record(payload).run, this.appOrigin)
       : payload;
   }
 
@@ -178,7 +180,7 @@ async function apiFailure(response: Response): Promise<Error> {
   }
 }
 
-function parseRun(value: unknown): RunReceipt {
+function parseRun(value: unknown, appOrigin: string): RunReceipt {
   const run = record(value);
   if (!isStatus(run.status) || (run.context_schema_version !== 1 && run.context_schema_version !== 2 && run.context_schema_version !== 3 && run.context_schema_version !== 4 && run.context_schema_version !== 5)) throw new Error("QA.army returned an invalid Run receipt");
   const hash = string(run.context_hash);
@@ -186,7 +188,7 @@ function parseRun(value: unknown): RunReceipt {
   return {
     id: string(run.id), status: run.status, workspace_id: string(run.workspace_id),
     project_id: string(run.project_id), test_group_id: run.test_group_id === null ? null : string(run.test_group_id),
-    test_id: string(run.test_id), run_url: runUrl(run.run_url, run),
+    test_id: string(run.test_id), run_url: runUrl(run.run_url, run, appOrigin),
     context_schema_version: run.context_schema_version, context_hash: hash,
     ...(run.test_version !== undefined ? {test_version: frozenTestVersion(run.test_version)} : {}),
     ...(run.journey ? {journey:record(run.journey)} : {}),
@@ -195,27 +197,27 @@ function parseRun(value: unknown): RunReceipt {
     completed_at: nullableString(run.completed_at), outcome_summary: nullableString(run.outcome_summary),
   };
 }
-function runUrl(value: unknown, run: Readonly<Record<string, unknown>>): string {
+function runUrl(value: unknown, run: Readonly<Record<string, unknown>>, appOrigin: string): string {
   const result = string(value);
   let parsed: URL;
   try { parsed = new URL(result); } catch { return invalid(); }
   const expectedSuffix = `/projects/${string(run.project_id)}/tests/${string(run.test_id)}/runs/${string(run.id)}`;
-  if (!acceptedAppOrigin(parsed.origin) || parsed.search || parsed.hash
+  if (parsed.origin !== appOrigin || parsed.search || parsed.hash
     || !/^\/dashboard\/[^/]+\/projects\//.test(parsed.pathname) || !parsed.pathname.endsWith(expectedSuffix)) invalid();
   return result;
 }
-function parseWatch(value: unknown): RunWatchBatch {
+function parseWatch(value: unknown, appOrigin: string): RunWatchBatch {
   const payload = record(value); const events = Array.isArray(payload.events) ? payload.events : invalid();
   if (typeof payload.terminal !== "boolean" || !Number.isInteger(payload.next_after)) invalid();
   return {
-    run: parseRun(payload.run),
+    run: parseRun(payload.run, appOrigin),
     events: events.map((value) => { const event = record(value); return {
       sequence: number(event.sequence), state: string(event.state), occurred_at: string(event.occurred_at),
     }; }),
     next_after: number(payload.next_after), terminal: payload.terminal,
   };
 }
-function parseRunList(value: unknown, trigger: string | null): RunListReceipt {
+function parseRunList(value: unknown, trigger: string | null, appOrigin: string): RunListReceipt {
   const payload = record(value);
   if (!Array.isArray(payload.runs)) invalid();
   if (trigger !== null && payload.runs.some((run) => record(run).trigger !== trigger)) {
@@ -223,7 +225,7 @@ function parseRunList(value: unknown, trigger: string | null): RunListReceipt {
   }
   const nextBefore = payload.next_before;
   if (nextBefore !== null && typeof nextBefore !== "string") invalid();
-  return { runs: payload.runs.map(parseRun), next_before: nextBefore as string | null };
+  return { runs: payload.runs.map((run) => parseRun(run, appOrigin)), next_before: nextBefore as string | null };
 }
 function terminalRun(status: RunStatus) { return ["PASSED", "FAILED", "ERROR", "CANCELLED"].includes(status); }
 function isStatus(value: unknown): value is RunStatus { return typeof value === "string" && ["READY", "QUEUED", "PROVISIONING", "RUNNING", "PASSED", "FAILED", "ERROR", "CANCELLED"].includes(value); }

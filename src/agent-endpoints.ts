@@ -19,8 +19,9 @@ export const PRODUCTION_AGENT_ENDPOINTS: AgentEndpoints = Object.freeze({
   test: false,
 });
 
-/** Keyring slot for the test environment, so a test identity never replaces a real one. */
+/** Keyring slots for the test environment, so test credentials never touch production ones. */
 export const TEST_ENV_IDENTITY_ACCOUNT = "agent-identity.test-env";
+export const TEST_ENV_API_KEY_ACCOUNT = "profile-api-key.test-env";
 
 const testVariables = ["QA_ARMY_TEST_WORKOS_ISSUER", "QA_ARMY_TEST_API_ORIGIN", "QA_ARMY_TEST_APP_ORIGIN"] as const;
 
@@ -42,12 +43,6 @@ export function agentEndpoints(environment: Readonly<Record<string, string | und
     throw new Error("QA_ARMY_TEST_ENV must use a separate WorkOS environment, API and app, never production");
   }
   return Object.freeze({ issuer, apiOrigin, appOrigin, test: true });
-}
-
-/** App origins whose links the CLI accepts in server responses (production, plus the explicit test app). */
-export function acceptedAppOrigin(origin: string, environment: Readonly<Record<string, string | undefined>> = process.env): boolean {
-  if (origin === PRODUCTION_AGENT_ENDPOINTS.appOrigin) return true;
-  try { return agentEndpoints(environment).test && agentEndpoints(environment).appOrigin === origin; } catch { return false; }
 }
 
 function httpsOrigin(value: string | undefined, name: string): string {
