@@ -245,6 +245,26 @@ describe("relayable claim link for remote, CI and sandboxed agents (AO-1, AO-4)"
     expect(f.protocol.completeClaim).toHaveBeenCalledOnce();
   });
 
+  it("reuses a live pending link instead of orphaning one already sent", async () => {
+    vi.useFakeTimers({ now: new Date("2026-09-08T17:10:00.000Z") });
+    try {
+      const f = fixture();
+      const pending = pendingStore();
+      const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.codeReader, f.opener, f.request, pending);
+      const first = await command.start({ loginHint: "person@example.com" });
+      expect(await command.start({ loginHint: "person@example.com" })).toEqual(first);
+      expect(f.protocol.register).toHaveBeenCalledOnce();
+      await expect(command.start({ loginHint: "other@example.com" })).rejects.toThrow("different email");
+      vi.setSystemTime(new Date("2026-09-08T17:31:00.000Z"));
+      await expect(command.start({ loginHint: "person@example.com" })).rejects.toThrow("--new-link true");
+      expect(await command.pendingStatus()).toMatchObject({ registration_id: registrationId, link_expired: true });
+      vi.setSystemTime(new Date("2026-09-08T18:01:00.000Z"));
+      await command.start({ loginHint: "person@example.com" });
+      expect(f.protocol.register).toHaveBeenCalledTimes(2);
+      expect(await command.discardPending()).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("issues a fresh link for the same registration after the attempt expires", async () => {
     vi.useFakeTimers({ now: new Date("2026-09-08T17:40:00.000Z") });
     try {
