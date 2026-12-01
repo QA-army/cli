@@ -6,7 +6,7 @@ import {
   type ApiKeyCredentialStore,
   validApiKey,
 } from "./auth-store.js";
-import { WorkosAgentAuthCommand, type AgentAuthCommand } from "./agent-auth-flow.js";
+import { WorkosAgentAuthCommand, type AgentAuthCommand, type PendingClaimCommand } from "./agent-auth-flow.js";
 import { NativeAgentCredentialStore, type AgentCredentialStore } from "./agent-auth-store.js";
 import { WorkosAgentAccessTokenProvider } from "./agent-access-token.js";
 import { WorkosAgentRegistrationClient, type AgentRegistrationProtocol } from "./workos-agent-registration.js";
@@ -23,7 +23,7 @@ const capabilityRequestBase = "https://github.com/QA-army/cli/issues/new";
 
 const supportedCommands = [
   "prs approval-links", "prs list", "prs get", "prs cancel", "prs rerun", "prs promote", "prs settings", "prs configure", "prs usage", "prs watch", "prs watch-update",
-  "auth agent-register", "auth status", "auth logout", "status", "logout", "signout",
+  "auth agent-register", "auth agent-claim", "auth status", "auth logout", "status", "logout", "signout",
   "setup", "create test", "workspaces list", "workspaces create", "workspaces get",
   "builds list", "builds reserve", "builds complete",
   "workspaces update", "projects list", "projects create", "projects star", "projects unstar", "projects agent-email", "projects agent-email-prepare",
@@ -80,6 +80,7 @@ export async function runCli(
   agentAuth?: AgentAuthCommand,
   agentCredentialStore: AgentCredentialStore = new NativeAgentCredentialStore(),
   agentProtocol: AgentRegistrationProtocol = new WorkosAgentRegistrationClient(request),
+  pendingClaim?: PendingClaimCommand,
 ): Promise<number> {
   try {
     if (args.includes("--api-key")) {
@@ -152,6 +153,25 @@ export async function runCli(
         removed: { profile_api_key: profileApiKey, agent_identity: agentIdentity },
         credential_stores: [credentialStore.location, agentCredentialStore.location],
       }, null, 2));
+      return 0;
+    }
+    if (command[0] === "auth" && command[1] === "agent-register" && command.includes("--print-link")) {
+      const options = readFlags(command.slice(2).filter((value) => value !== "--print-link"));
+      onlyFlags(options, ["--email"]);
+      const pendingCommand = pendingClaim ?? new WorkosAgentAuthCommand(undefined, undefined, undefined, undefined, request);
+      io.out(JSON.stringify(await pendingCommand.start({ loginHint: required(options, "--email") }), null, 2));
+      return 0;
+    }
+    if (command[0] === "auth" && command[1] === "agent-claim") {
+      const options = readFlags(command.slice(2));
+      onlyFlags(options, ["--new-link"]);
+      const pendingCommand = pendingClaim ?? new WorkosAgentAuthCommand(undefined, undefined, undefined, undefined, request);
+      if (options.has("--new-link")) {
+        if (options.get("--new-link") !== "true") throw new Error("--new-link accepts only true");
+        io.out(JSON.stringify(await pendingCommand.newLink(), null, 2));
+        return 0;
+      }
+      io.out(JSON.stringify(await pendingCommand.complete({ productApiBaseUrl: agentApiOrigin(apiUrl(environment)) }), null, 2));
       return 0;
     }
     if (command[0] === "auth" && command[1] === "agent-register") {
@@ -526,7 +546,7 @@ function helpText(subject: readonly string[]): string {
     builds: "Usage: qa-army builds <list|reserve|complete> [--project prj_...] [--input JSON --request-key KEY] [--build nbd_...]",
     prs: "Usage: qa-army prs <approval-links|list|get|cancel|rerun|promote|settings|configure|usage|watch|watch-update> --project prj_... | --verification prv_... | --integration int_... | --workspace wsp_... [--input JSON] [--test tst_... --group tgr_...] [--request-key KEY]. approval-links reads QA-observed PR review links and evidence, not approval or merge readiness. The QA.army GitHub App runs dynamic and regression suites on qualifying pull requests and posts the QA.army check; configure/list/get manage dynamic verification, and watch/watch-update manage an existing GitHub deployment watch for regression Groups. Reruns may consume up to three new Runs; planning is included.",
     memories: "Usage: qa-army memories <questions|answer|list|create|update|approve|reject|archive|clear|settings|graph|summary|import|history> --project prj_... [--input JSON] [--memory mem_... --version N]",
-    auth: "Usage: qa-army auth <agent-register|status|logout> [options]",
+    auth: "Usage: qa-army auth <agent-register|agent-claim|status|logout> [options]. agent-register --email E opens the claim link here; add --print-link to print it for relay instead (remote, CI or sandboxed agents), then run agent-claim and enter the relayed code on stdin. agent-claim --new-link true issues a fresh link while the registration is still valid.",
     setup: 'Usage: qa-army setup --app-url <url> --project-name <name> --input <SaveTestRequest-JSON> [--workspace wsp_...]',
     workspaces: "Usage: qa-army workspaces <list|create|get|update> [options]",
     projects: "Usage: qa-army projects <list|create|star|unstar|agent-email|agent-email-prepare> [options]",

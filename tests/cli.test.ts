@@ -570,6 +570,32 @@ describe("QA.army WorkOS agent registration command", () => {
     expect(output.join("\n")).not.toMatch(/cla_tkn_|clm_|BCDF-GHJK|header\.payload\.signature|access\.payload\.signature/);
   });
 
+  it("routes --print-link to the relayable two-step claim and agent-claim to completion (AO-1)", async () => {
+    const registrationId = `agent_reg_${"R".repeat(26)}`;
+    const qaUserId = `usr_${"1".repeat(32)}`;
+    const link = { status: "AWAITING_USER_CODE", registration_id: registrationId,
+      verification_uri: "https://app.qa.army/auth/agent/claim?token=cat_" + "A".repeat(24),
+      expires_at: "2026-09-08T17:30:00.000Z", claim_expires_at: "2026-09-08T18:00:00.000Z", next: "x" } as const;
+    const pending = { start: vi.fn(async () => link), newLink: vi.fn(async () => link), complete: vi.fn(async () => ({
+      status: "AUTHENTICATED", registration_id: registrationId, qa_user_id: qaUserId, access_token_expires_in: 300,
+      allowed_operation: "getSessionBootstrap", credential_store: { service: "qa.army.cli", account: "agent-identity" } } as const)) };
+    const legacy: AgentAuthCommand = { registerAndClaim: vi.fn() };
+    const run = async (args: string[]) => { const output: string[] = [];
+      const code = await runCli(args, { VENKAT_API_URL: "https://api.qa.army" }, { out: (v) => output.push(v), error: vi.fn() },
+        fetch, undefined, undefined, undefined, legacy, undefined, undefined, pending);
+      return { code, output }; };
+    const started = await run(["auth", "agent-register", "--email", "person@example.com", "--print-link"]);
+    expect(started.code).toBe(0);
+    expect(JSON.parse(started.output[0]!).verification_uri).toBe(link.verification_uri);
+    expect(pending.start).toHaveBeenCalledWith({ loginHint: "person@example.com" });
+    expect(legacy.registerAndClaim).not.toHaveBeenCalled();
+    expect((await run(["auth", "agent-claim", "--new-link", "true"])).code).toBe(0);
+    expect(pending.newLink).toHaveBeenCalledOnce();
+    expect((await run(["auth", "agent-claim"])).code).toBe(0);
+    expect(pending.complete).toHaveBeenCalledWith({ productApiBaseUrl: "https://api.qa.army" });
+    expect((await run(["auth", "agent-claim", "--code", "BCDF-GHJK"])).code).toBe(1);
+  });
+
   it("rejects any attempt to put the user code on a process argument", async () => {
     const command: AgentAuthCommand = { registerAndClaim: vi.fn() };
     const errors: string[] = [];

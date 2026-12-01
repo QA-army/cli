@@ -27,6 +27,8 @@ export interface ExchangedAgentToken {
 export interface AgentRegistrationProtocol {
   register(loginHint: string): Promise<AgentRegistration>;
   completeClaim(registration: AgentRegistration, userCode: string): Promise<AgentCredential>;
+  /** Starts a fresh claim attempt (new link) while the claim token itself is still valid. */
+  restartClaim?(registration: AgentRegistration, loginHint: string): Promise<AgentRegistration>;
   exchangeAssertion(assertion: string): Promise<ExchangedAgentToken>;
   refresh(refreshToken: string): Promise<AgentCredential>;
 }
@@ -71,6 +73,23 @@ export class WorkosAgentRegistrationClient implements AgentRegistrationProtocol 
       user_code: userCode,
     }, "complete");
     return parseCompletedCredential(payload, registration.registrationId);
+  }
+
+  async restartClaim(registration: AgentRegistration, loginHint: string): Promise<AgentRegistration> {
+    const email = canonicalEmail(loginHint);
+    if (!email || !claimTokenPattern.test(registration.claimToken)) throw new AgentRegistrationError("INVALID_INPUT", null);
+    const payload = await this.jsonRequest(`${WORKOS_AGENT_ISSUER}/agent/identity/claim`, {
+      type: "service_auth",
+      claim_token: registration.claimToken,
+      login_hint: email,
+    }, "complete");
+    const body = record(payload);
+    const attempt = record(body.attempt);
+    const verificationUri = typeof attempt.verification_uri === "string" ? validVerificationUri(attempt.verification_uri) : undefined;
+    if (body.id !== registration.registrationId || !verificationUri || !validTimestamp(attempt.expires_at)) {
+      throw new AgentRegistrationError("INVALID_RESPONSE", 200);
+    }
+    return { ...registration, verificationUri, verificationExpiresAt: attempt.expires_at };
   }
 
   async exchangeAssertion(assertion: string): Promise<ExchangedAgentToken> {
