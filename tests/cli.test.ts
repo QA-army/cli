@@ -146,6 +146,75 @@ describe("QA.army public CLI contract", () => {
     expect(request.mock.calls[0]?.[0]).toBe(`https://api.qa.army/v1/runs/run_${"1".repeat(32)}`);
   });
 
+  it.each([
+    { state: "RESERVED", units: 1 },
+    { state: "CONSUMED", units: 2 },
+    { state: "RELEASED", units: 0 },
+    null,
+  ] as const)("preserves Run.charge (%j) verbatim on qa-army runs get --json", async (charge) => {
+    const runId = `run_${"1".repeat(32)}`;
+    const request = vi.fn<typeof fetch>(async () => json({ run: { ...runObject("PASSED"), charge } }));
+    const output: string[] = [];
+    expect(await runCli(
+      ["runs", "get", "--run", runId, "--json"],
+      { QA_ARMY_API_KEY: `qa_live_${"3".repeat(32)}_${"C".repeat(43)}` },
+      { out: (value) => output.push(value), error: vi.fn() },
+      request,
+    )).toBe(0);
+    expect(JSON.parse(output[0]!)).toMatchObject({ id: runId, charge });
+    expect("charge" in JSON.parse(output[0]!)).toBe(true);
+  });
+
+  it("preserves verification.check_run_id and verification.a2ui on qa-army prs get and exposes prs docs", async () => {
+    const verificationId = `prv_${"a".repeat(32)}`;
+    const a2ui = {
+      protocol: "a2ui.org/v0.9",
+      catalog_id: "qa.army:pr-test-suites:v1",
+      badge: "passed",
+      verdict: "PASSED",
+      check_status: "Passed",
+      check_url: "https://github.com/QA-army/platform/pull/226/checks?check_run_id=1234567890",
+      management_url: `https://app.qa.army/dashboard/qa-army/projects/prj_${"b".repeat(32)}/tests?tab=pull-requests&verification=${verificationId}`,
+      preview_url: "https://preview.example.test/",
+      suites: [{ kind: "regression", phase: "PASSED", status: "1 passed", expected_tests: 1, progress: { completed: 1, total: 1 }, tests: [] }],
+      surfaces: [{ version: "v0.9", createSurface: { surfaceId: "pr-test-suites", catalogId: "qa.army:pr-test-suites:v1" } }],
+      markdown: "**✅ Passed** · 1/1 passed",
+    };
+    const request = vi.fn<typeof fetch>(async () => json({
+      verification: {
+        id: verificationId,
+        verdict: "PASSED",
+        check_run_id: "1234567890",
+        a2ui,
+      },
+    }));
+    const output: string[] = [];
+    expect(await runCli(
+      ["prs", "get", "--verification", verificationId, "--json"],
+      { QA_ARMY_API_KEY: `qa_live_${"3".repeat(32)}_${"C".repeat(43)}` },
+      { out: (value) => output.push(value), error: vi.fn() },
+      request,
+    )).toBe(0);
+    expect(request.mock.calls[0]?.[0]).toBe(`https://api.qa.army/v1/pr-verifications/${verificationId}`);
+    expect(JSON.parse(output[0]!)).toEqual({
+      verification: {
+        id: verificationId,
+        verdict: "PASSED",
+        check_run_id: "1234567890",
+        a2ui,
+      },
+    });
+
+    const docOutput: string[] = [];
+    expect(await runCli(["docs", "prs", "get", "--json"], {}, { out: (v) => docOutput.push(v), error: vi.fn() })).toBe(0);
+    expect(await runCli(["docs", "prs", "list", "--json"], {}, { out: (v) => docOutput.push(v), error: vi.fn() })).toBe(0);
+    expect(await runCli(["prs", "get", "--help"], {}, { out: (v) => docOutput.push(v), error: vi.fn() })).toBe(0);
+    expect(JSON.parse(docOutput[0]!).summary).toContain("verification.check_run_id");
+    expect(JSON.parse(docOutput[0]!).summary).toContain("verification.a2ui");
+    expect(JSON.parse(docOutput[1]!).summary).toContain("verification.check_run_id");
+    expect(docOutput[2]).toContain("verification.a2ui");
+  });
+
   it('maps memory approval to a project-scoped mutation and rejects malformed memory IDs',async()=>{
     const project='prj_'+'a'.repeat(32),memory='mem_'+'b'.repeat(32);const request=vi.fn<typeof fetch>(async()=>new Response(JSON.stringify({updated:true}),{status:200}));const io={out:vi.fn(),error:vi.fn()};
     expect(await runCli(['memories','approve','--project',project,'--memory',memory,'--version','2'],{QA_ARMY_ACCESS_TOKEN:'injected-token'},io,request)).toBe(0);
@@ -668,12 +737,17 @@ describe("QA.army WorkOS agent registration command", () => {
     expect(request.mock.calls[0]?.[1]?.headers).toMatchObject({ authorization: "Bearer memory.access.signature" });
   });
 
-  it("runs setup only with the claimed agent identity even when a profile key exists", async () => {
+  it("runs setup with QA_ARMY_API_KEY, native profile key, or claimed agent fallback while blocking native creds on alternate origins", async () => {
     const workspaceId = `wsp_${"2".repeat(32)}`;
     const projectId = `prj_${"3".repeat(32)}`;
     const testId = `tst_${"4".repeat(32)}`;
     const runId = `run_${"1".repeat(32)}`;
+    const envSecret = `qa_live_${"9".repeat(32)}_${"F".repeat(43)}`;
     const profileSecret = `qa_live_${"5".repeat(32)}_${"E".repeat(43)}`;
+    const emptyProfileStore: ApiKeyCredentialStore = {
+      location: { service: "qa.army.cli", account: "profile-api-key" },
+      get: vi.fn().mockResolvedValue(undefined), set: vi.fn(), delete: vi.fn(),
+    };
     const profileStore: ApiKeyCredentialStore = {
       location: { service: "qa.army.cli", account: "profile-api-key" },
       get: vi.fn().mockResolvedValue(profileSecret), set: vi.fn(), delete: vi.fn(),
@@ -690,7 +764,7 @@ describe("QA.army WorkOS agent registration command", () => {
     const protocol = {
       exchangeAssertion: vi.fn().mockResolvedValue({ accessToken: "memory.access.signature", expiresIn: 300 }),
     } as unknown as AgentRegistrationProtocol;
-    const request = vi.fn<typeof fetch>(async (input, init) => {
+    const makeFetch = () => vi.fn<typeof fetch>(async (input, init) => {
       const url = String(input);
       if (url.endsWith("/v1/session")) return json({
         user: { id: `usr_${"6".repeat(32)}`, display_name: "Owner", email: "owner@example.test" },
@@ -707,32 +781,51 @@ describe("QA.army WorkOS agent registration command", () => {
       if (url.endsWith(`/v1/runs/${runId}/start`)) return response("PASSED", 202);
       throw new Error(`Unexpected URL ${url}`);
     });
-    const output: string[] = [];
+    const setupArgs = ["setup", "--app-url", "https://www.qa.army", "--project-name", "QA.army",
+      "--input", JSON.stringify({ name: "Signup", enabled: true, steps: [{ type: "assert", instruction: "Verify signup form", enabled: true }] }),
+      "--workspace", workspaceId];
 
-    expect(await runCli(
-      ["setup", "--app-url", "https://www.qa.army", "--project-name", "QA.army", "--input", JSON.stringify({ name: "Signup", enabled: true, steps: [{ type: "assert", instruction: "Verify signup form", enabled: true }] }), "--workspace", workspaceId],
-      { QA_ARMY_API_URL: "https://api.qa.army" },
-      { out: (value) => output.push(value), error: vi.fn() }, request, undefined, undefined,
-      profileStore, undefined, agentStore, protocol,
-    )).toBe(0);
+    // 1. Injected QA_ARMY_API_KEY works on setup without reading native stores or logging the secret
+    const envFetch = makeFetch();
+    const envOut: string[] = [];
+    expect(await runCli(setupArgs, { QA_ARMY_API_URL: "https://api.qa.army", QA_ARMY_API_KEY: envSecret },
+      { out: (v) => envOut.push(v), error: vi.fn() }, envFetch, undefined, undefined, profileStore, undefined, agentStore, protocol)).toBe(0);
     expect(profileStore.get).not.toHaveBeenCalled();
-    expect(request.mock.calls.every(([, init]) =>
-      new Headers(init?.headers).get("authorization") === "Bearer memory.access.signature")).toBe(true);
+    expect(agentStore.get).not.toHaveBeenCalled();
+    expect(envFetch.mock.calls.every(([, init]) => new Headers(init?.headers).get("authorization") === `Bearer ${envSecret}`)).toBe(true);
+    expect(envOut.join("\n")).not.toContain(envSecret);
+
+    // 2. Native keyring profile-api-key works on canonical origin without invoking WorkOS exchange
+    const keyringFetch = makeFetch();
+    const keyringOut: string[] = [];
+    expect(await runCli(setupArgs, { QA_ARMY_API_URL: "https://api.qa.army" },
+      { out: (v) => keyringOut.push(v), error: vi.fn() }, keyringFetch, undefined, undefined, profileStore, undefined, agentStore, protocol)).toBe(0);
+    expect(keyringFetch.mock.calls.every(([, init]) => new Headers(init?.headers).get("authorization") === `Bearer ${profileSecret}`)).toBe(true);
+    expect(keyringOut.join("\n")).not.toContain(profileSecret);
+
+    // 3. Falls back to claimed WorkOS agent identity when no env override or profile key exists
+    const agentFetch = makeFetch();
+    const output: string[] = [];
+    expect(await runCli(setupArgs, { QA_ARMY_API_URL: "https://api.qa.army" },
+      { out: (v) => output.push(v), error: vi.fn() }, agentFetch, undefined, undefined, emptyProfileStore, undefined, agentStore, protocol)).toBe(0);
+    expect(agentFetch.mock.calls.every(([, init]) => new Headers(init?.headers).get("authorization") === "Bearer memory.access.signature")).toBe(true);
     expect(output).toHaveLength(2);
-    expect(output.join("\n")).not.toContain(profileSecret);
     expect(JSON.parse(output[0]!)).toMatchObject({
-      setup_status: "RUN_STARTED",
-      project_id: projectId,
-      test_id: testId,
-      run_id: runId,
-      run_status: "PASSED",
+      setup_status: "RUN_STARTED", project_id: projectId, test_id: testId, run_id: runId, run_status: "PASSED",
       run_url: `https://app.qa.army/dashboard/first/projects/${projectId}/tests/${testId}/runs/${runId}`,
     });
     expect(JSON.parse(output[1]!)).toMatchObject({
-      setup_status: "COMPLETED", project_reused: true, test_reused: false,
-      run_status: "PASSED",
+      setup_status: "COMPLETED", project_reused: true, test_reused: false, run_status: "PASSED",
       run_url: `https://app.qa.army/dashboard/first/projects/${projectId}/tests/${testId}/runs/${runId}`,
     });
+
+    // 4. Native/WorkOS credentials are never sent to non-canonical origins on setup
+    const altErrors: string[] = [];
+    const altFetch = vi.fn<typeof fetch>();
+    expect(await runCli(setupArgs, { QA_ARMY_API_URL: "https://alternate.example.test/v1" },
+      { out: vi.fn(), error: (v) => altErrors.push(v) }, altFetch, undefined, undefined, emptyProfileStore, undefined, agentStore, protocol)).toBe(1);
+    expect(altFetch).not.toHaveBeenCalled();
+    expect(altErrors[0]).toContain("Native credentials may only be sent to https://api.qa.army");
   });
 });
 

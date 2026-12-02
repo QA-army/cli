@@ -42,11 +42,14 @@ waiting and report the terminal receipt when it arrives.
 - Never put an API key, WorkOS user code, claim token, assertion, refresh token,
   or access token in a command argument, file, log, or response.
 - Use the native credential store. An injected `QA_ARMY_ACCESS_TOKEN` or
-  `QA_ARMY_API_KEY` is acceptable only through the caller's secret mechanism.
+  `QA_ARMY_API_KEY` is acceptable only through the caller's secret mechanism,
+  and both work with `qa-army setup` as well as Workspace, Project, Test, Run,
+  and Group A integration/PR operations.
 - The same claimed WorkOS agent identity supports Test Group management, full
   versioned Test updates and Run cancellation. No second credential is needed.
   Test deletion and credential/admin operations remain outside that capability.
-- A claimed agent identity may be sent only to `https://api.qa.army`.
+- A claimed agent identity (or native keyring profile key) may be sent only to
+  `https://api.qa.army`.
 - On `401`, let the CLI re-exchange once. On `403`, follow the returned
   machine-actionable remediation; do not broaden scope or substitute a user
   credential silently.
@@ -94,7 +97,7 @@ total, no card and no renewal; for more capacity, Upgrade or Get started.
      --input '{"enabled":true,"max_tests":3,"test_account_ids":[],"sandbox_confirmed":true}'
    qa-army prs usage --workspace wsp_...
    ```
-3. Attach saved Test Groups for regression on preview deploys (OWNER claim):
+3. Attach saved Test Groups for regression on preview deploys (user session, profile API key, or OWNER claim):
    ```bash
    qa-army prs watch --integration int_...
    qa-army prs watch-update --integration int_... --input \
@@ -111,6 +114,10 @@ qa-army prs get --verification prv_...
 qa-army prs approval-links --project prj_... --json
 qa-army runs list --test tst_... --trigger deploy
 ```
+
+`qa-army prs get --verification prv_...` preserves `verification.check_run_id`
+and `verification.a2ui` when present, and `qa-army runs get --run run_...`
+preserves `charge` (`{ state, units } | null`).
 
 A claimed WorkOS agent may use `prs list`, `prs get`, and explicit
 `prs rerun --verification prv_... --request-key rerun-pr-001`. Explain that a

@@ -112,7 +112,7 @@ qa-army prs cancel --verification prv_... --request-key cancel-pr-001
 qa-army prs promote --verification prv_... --test tst_... --group tgr_... --request-key promote-pr-001
 ```
 
-A governed claimed WorkOS agent can use `prs list`, `prs get`, and explicit `prs rerun` within the claiming user's authorized Workspace. Dynamic settings, configuration, usage, cancellation, and promotion require a supported user session or profile credential. Deployment-watch updates require a claiming user who is a current Workspace OWNER. The server retains preview qualification, current-revision checks, idempotency, and Run limits.
+A governed claimed WorkOS agent can use `prs list`, `prs get`, and explicit `prs rerun` within the claiming user's authorized Workspace. Dynamic settings, configuration, usage, cancellation, and promotion require a supported user session or profile API key. Project integration listing (`projects integrations`) and deployment-watch management (`prs watch`, `prs watch-update`) accept a user session or profile API key; deployment-watch updates also accept a claiming user who is a current Workspace OWNER. `prs get --verification prv_...` returns `verification.check_run_id` and `verification.a2ui` when available, and `runs get --run run_...` preserves `charge` (`{ state, units } | null`). The server retains preview qualification, current-revision checks, idempotency, and Run limits.
 
 Enable dynamic tests only after configuring the matching Vercel Project and confirming sandbox safety. Planning is included; each completed generated Test consumes one shared Workspace Run. `prs rerun` may consume up to three new Runs. Do not automatically rerun ambiguous mutations.
 
@@ -172,7 +172,8 @@ variable is an error, so production endpoints can never be redirected.
 
 `qa-army status --json` reports the selected credential source without printing
 its secret. Existing governed `QA_ARMY_API_KEY`, `QA_ARMY_ACCESS_TOKEN` /
-`VENKAT_ACCESS_TOKEN` injection and native profile keys remain supported; no
+`VENKAT_ACCESS_TOKEN` injection and native profile keys remain supported across
+`setup`, Tests, Groups, Runs, and `projects integrations`; no
 second credential is needed for the claimed agent's Test management workflow.
 
 | Operation | Command |
@@ -237,9 +238,8 @@ Use the repository ID and actual Group IDs returned by the API. Read first and
 include every Group you intend to keep; this replaces the selection, with no
 hidden merge. At most 50 unique same-Project Groups are allowed; an enabled
 watch needs at least one. The same claimed WorkOS identity can manage the watch
-when its claiming user is a current Workspace OWNER. It cannot create a watch,
-change its repository, reconnect GitHub, or grant provider consent. Profile API
-keys and provisional setup credentials do not authorize these watch operations.
+when its claiming user is a current Workspace OWNER. Profile API keys and user
+sessions also authorize these watch operations; provisional setup credentials do not.
 
 The receipt contains `deployment_watch`, including its new `version`. PUT has
 no `If-Match` or idempotency-key contract: after an uncertain response, read back

@@ -208,7 +208,7 @@ export async function runCli(
     if (command[0] === "setup") {
       const options = readFlags(command.slice(1));
       onlyFlags(options, ["--app-url", "--project-name", "--input", "--workspace"]);
-      const credential = await claimedAgentCredential(environment, baseUrl, agentCredentialStore, agentProtocol);
+      const credential = await apiCredential(environment, baseUrl, credentialStore, agentCredentialStore, agentProtocol);
       const receipt = await setupProject(new VenkatApi(baseUrl, credential, request, commandRuntime, endpoints.appOrigin), {
         appUrl: required(options, "--app-url"),
         projectName: required(options, "--project-name"),
@@ -302,20 +302,6 @@ async function authenticationStatus(
       : pending.link_expired
         ? "qa-army auth agent-claim --new-link true" : "qa-army auth agent-claim (enter the relayed code)" } } : {}) }, null, 2));
   return source === "none" ? 1 : 0;
-}
-
-async function claimedAgentCredential(
-  environment: Readonly<Record<string, string | undefined>>,
-  baseUrl: string,
-  store: AgentCredentialStore,
-  protocol: AgentRegistrationProtocol,
-): Promise<string | WorkosAgentAccessTokenProvider> {
-  const injected = accessToken(environment);
-  if (injected) return injected;
-  agentApiOrigin(baseUrl, environment);
-  const credential = await store.get();
-  if (!credential) throw new Error("No claimed QA.army agent identity is available; run qa-army auth agent-register first");
-  return new WorkosAgentAccessTokenProvider(store, protocol, Date.now, credential);
 }
 
 async function executeApiKeys(
@@ -708,6 +694,18 @@ interface SubcommandDoc {
 }
 
 const subcommandDocs: Readonly<Record<string, SubcommandDoc>> = {
+  "prs list": {
+    usage: "qa-army prs list --project prj_...",
+    summary: "List PR verifications for a Project, including verification.check_run_id and verification.a2ui summary objects.",
+    flags: ["--project prj_...  Project ID (required)"],
+    examples: ["qa-army prs list --project prj_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --json"],
+  },
+  "prs get": {
+    usage: "qa-army prs get --verification prv_...",
+    summary: "Get a PR verification receipt including verification.check_run_id and verification.a2ui (protocol, catalog_id, badge, verdict, check_url, suites, surfaces, markdown).",
+    flags: ["--verification prv_...  PR Verification ID (required)"],
+    examples: ["qa-army prs get --verification prv_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --json"],
+  },
   "workspaces list": {
     usage: "qa-army workspaces list [--include-archived true|false]",
     summary: "List accessible Workspaces.",

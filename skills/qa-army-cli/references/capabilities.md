@@ -70,9 +70,15 @@ applicable tests is not a pass. Proven on QA-army/landing-marketing PRs #37 and
    allowance. Free is $0 with 10 tests total and 100 Runs total, no card and no
    renewal. For more capacity, Upgrade or Get started.
 
-Configuration, usage, cancel, and promote require a supported user session or
-profile credential. Restricted agent setup credentials cannot manage them.
-Deployment-watch updates need a claiming user who is a current Workspace OWNER.
+Configuration, usage, cancel, promote, `projects integrations`, and
+deployment-watch (`prs watch`, `prs watch-update`) accept a supported user
+session or profile API key (`QA_ARMY_API_KEY`). Restricted agent setup
+credentials cannot manage dynamic configuration, and deployment-watch updates
+with a claimed WorkOS agent need a claiming user who is a current Workspace
+OWNER. `setup` accepts `QA_ARMY_API_KEY`, `QA_ARMY_ACCESS_TOKEN`, or native
+credentials (profile API key or claimed WorkOS agent on canonical origins).
+`runs get` preserves `charge` (`{ state, units } | null`) and `prs get`
+preserves `verification.check_run_id` and `verification.a2ui`.
 
 ### Read
 
