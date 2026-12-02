@@ -20,10 +20,14 @@ export async function runGroup(api: Api, input: GroupRunInput) {
   try {
     const group = object(object(await api.operation(`/v1/test-groups/${input.group_id}`)).test_group);
     if (group.id !== input.group_id || group.project_id !== input.project_id) throw new Error('Group scope changed');
+    const primaryGroups = new Map<string, unknown>();
     for (const selectedTest of selected) {
       activeTest = selectedTest.test_id;
       const test = object(object(await api.operation(`/v1/tests/${selectedTest.test_id}`)).test);
-      if (test.id !== selectedTest.test_id || test.project_id !== input.project_id || test.group_id !== input.group_id || test.enabled !== true || test.version !== selectedTest.version) throw new Error('Selected Test changed or is disabled');
+      const inGroup = test.group_id === input.group_id
+        || (Array.isArray(test.group_ids) && test.group_ids.includes(input.group_id));
+      if (test.id !== selectedTest.test_id || test.project_id !== input.project_id || !inGroup || test.enabled !== true || test.version !== selectedTest.version) throw new Error('Selected Test changed or is disabled');
+      primaryGroups.set(selectedTest.test_id, test.group_id ?? null);
     }
     for (const selectedTest of selected) {
       activeTest = selectedTest.test_id; stage = 'CREATE';
@@ -31,7 +35,8 @@ export async function runGroup(api: Api, input: GroupRunInput) {
       const child: Record<string, unknown> = {test_id:selectedTest.test_id,test_version:selectedTest.version,run_id:run.id,status:run.status,started:false};
       children.push(child);
       stage = 'BINDING';
-      if (!/^run_[a-f0-9]{32}$/.test(String(run.id)) || run.project_id !== input.project_id || run.test_group_id !== input.group_id || run.test_id !== selectedTest.test_id
+      const expectedRunGroup = primaryGroups.get(selectedTest.test_id);
+      if (!/^run_[a-f0-9]{32}$/.test(String(run.id)) || run.project_id !== input.project_id || run.test_group_id !== expectedRunGroup || run.test_id !== selectedTest.test_id
         || ![2,3,4,5].includes(Number(run.context_schema_version)) || !Number.isSafeInteger(run.test_version) || run.test_version !== selectedTest.version
         || !/^sha256:[a-f0-9]{64}$/.test(String(run.context_hash))) throw new Error('Immutable Test version or scope is unavailable or changed');
       child.context_hash=run.context_hash;

@@ -38,3 +38,66 @@ export async function downloadEvidence(api: VenkatApi, evidenceId: string, desti
     await file.close();
   }
 }
+
+export async function openEvidence(api: VenkatApi, evidenceId: string) {
+  const opened = await api.operation(`/v1/evidence/${evidenceId}/open`, "POST", {}) as {
+    evidence?: {
+      evidence_id?: unknown;
+      run_id?: unknown;
+      attempt?: unknown;
+      replay_part?: unknown;
+      type?: unknown;
+      media_type?: unknown;
+      sha256?: unknown;
+      byte_size?: unknown;
+      captured_at?: unknown;
+    };
+    capability?: { url?: unknown; expires_at?: unknown };
+  };
+  const artifact = opened?.evidence;
+  const maxInlineBytes = 2 * 1024 * 1024;
+  if (
+    artifact?.evidence_id !== evidenceId
+    || !/^[a-f0-9]{64}$/.test(String(artifact?.sha256))
+    || !Number.isSafeInteger(artifact?.byte_size)
+    || Number(artifact?.byte_size) < 0
+  ) {
+    throw new Error("Evidence metadata is invalid");
+  }
+  let url: URL;
+  try { url = new URL(String(opened.capability?.url)); } catch { throw new Error("Evidence access capability is invalid"); }
+  if (
+    url.protocol !== "https:" || url.username || url.password || url.hash
+    || Date.parse(String(opened.capability?.expires_at)) <= Date.now()
+    || !Number.isFinite(Date.parse(String(opened.capability?.expires_at)))
+  ) {
+    throw new Error("Evidence access capability is invalid or expired");
+  }
+  const mediaType = typeof artifact.media_type === "string" ? artifact.media_type.toLowerCase() : "";
+  const isText = mediaType.startsWith("text/") || mediaType.includes("json") || mediaType === "application/x-ndjson";
+  if (!isText || Number(artifact.byte_size) > maxInlineBytes) {
+    return {
+      evidence: artifact,
+      verified: false,
+      content: null,
+      message: `Binary or large artifact (${mediaType || "unknown"}, ${artifact.byte_size} bytes); download with: qa-army evidence download --evidence ${evidenceId} --output <new-file>`,
+    };
+  }
+  try {
+    const response = await api.fetchSigned(url, AbortSignal.timeout(30_000));
+    if (!response.ok) throw new Error("Evidence fetch failed");
+    const raw = Buffer.from(await response.arrayBuffer());
+    const sha256 = createHash("sha256").update(raw).digest("hex");
+    if (raw.byteLength !== Number(artifact.byte_size) || sha256 !== artifact.sha256) {
+      throw new Error("Evidence integrity verification failed");
+    }
+    const text = raw.toString("utf8");
+    let content: unknown = text;
+    if (mediaType.includes("json") && mediaType !== "application/x-ndjson") {
+      try { content = JSON.parse(text); } catch { content = text; }
+    }
+    return { evidence: artifact, verified: true, content };
+  } catch {
+    throw new Error("Evidence open or integrity verification failed; no capability URL was retained");
+  }
+}

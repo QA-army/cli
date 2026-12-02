@@ -107,6 +107,10 @@ export class VenkatApi {
     return this.call(path, method, body, idempotencyKey ?? (method === "POST" ? randomUUID() : undefined), version);
   }
 
+  async fetchSigned(url: URL, signal?: AbortSignal): Promise<Response> {
+    return this.request(url, { redirect: "error", ...(signal ? { signal } : {}) });
+  }
+
   private async call(
     path: string,
     method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
