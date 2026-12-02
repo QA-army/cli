@@ -137,18 +137,28 @@ preparing the final QA result.
 
 ## Organize and inspect E2E evidence
 
-Use `groups list/create/get/update` for native Test Groups. Move a Test or change
-its enabled state with the current version and full `tests update` definition,
-preserving steps, settings and journey metadata. Each Test belongs to one Group.
+Use `groups list/create/get/update` for native Test Groups and
+`groups add-test/remove-test` for many-to-many Group memberships. Move a Test or
+change its enabled state with the current version and full `tests update`
+definition, preserving steps, settings and journey metadata. Use
+`tests list --include-archived --group <groupId> --limit <n> --before <ts>` for
+pagination and archive filtering, `tests run --group <groupId>` to execute a
+Group, `projects integrations/test-accounts/archive/unarchive` and
+`workspaces archive/unarchive/delete/star/unstar` for workspace and project
+lifecycle (passwords/secrets are never exposed), and `<command> --help` or
+`docs <topic>` for per-command JSON documentation.
 
-CLI 0.2.10+ provides `runs evidence --run <runId>` for finalized artifact metadata
-and `evidence download --evidence <evidenceId> --output <new-file>` for
+CLI 0.2.10+ provides `runs evidence --run <runId>` (and `--open` /
+`evidence open --evidence <evidenceId>`) for finalized artifact metadata and
+inline SHA-256 verified text/JSON inspection, and
+`evidence download --evidence <evidenceId> --output <new-file>` for
 integrity-verified bytes. Signed access URLs must never enter logs or reports.
 MCP provides `runs.evidence`; use CLI for artifact downloads.
 
-`groups run` takes explicit Project/Group IDs, a stable `--request-key` and
-`--input` JSON containing `selection` (1–20 `{test_id, version}` entries). Each
-enabled selected Test creates a normal Run; explain that consumption. Missing
-immutable version proof blocks start. Inspect partial receipts and reconcile
-known Run IDs before retrying with the same selection/key; do not silently
-resnapshot or retry uncertain mutations. A dispatch receipt is never a pass.
+`groups run` (and `tests run --group`) takes explicit Project/Group IDs, a stable
+`--request-key` and `--input` JSON containing `selection` (1–20 `{test_id,
+version}` entries). Each enabled selected Test creates a normal Run; explain
+that consumption. Missing immutable version proof blocks start. Inspect partial
+receipts and reconcile known Run IDs before retrying with the same
+selection/key; do not silently resnapshot or retry uncertain mutations. A
+dispatch receipt is never a pass.
