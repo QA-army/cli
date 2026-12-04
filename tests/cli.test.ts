@@ -689,6 +689,14 @@ describe("QA.army WorkOS agent registration command", () => {
     expect(JSON.parse(output[0]!).pending_agent_claim.next).toMatch(/^qa-army auth agent-register --email .* --print-link/);
   });
 
+  it("an invalid QA_ARMY_PROFILE never breaks help and fails commands with a clear error (AO-3)", async () => {
+    const out: string[] = []; const errors: string[] = [];
+    const io = { out: (v: string) => out.push(v), error: (v: string) => errors.push(v) };
+    expect(await runCli(["--help"], { QA_ARMY_PROFILE: "Bad Profile" }, io)).toBe(0);
+    expect(await runCli(["auth", "status"], { QA_ARMY_PROFILE: "Bad Profile" }, io)).toBe(1);
+    expect(errors.join("\n")).toContain("QA_ARMY_PROFILE must be");
+  });
+
   it("rejects any attempt to put the user code on a process argument", async () => {
     const command: AgentAuthCommand = { registerAndClaim: vi.fn() };
     const errors: string[] = [];

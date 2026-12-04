@@ -8,7 +8,7 @@ import {
   validApiKey,
 } from "./auth-store.js";
 import { SystemVerificationUriOpener, WorkosAgentAuthCommand, type AgentAuthCommand, type PendingClaimCommand } from "./agent-auth-flow.js";
-import { NativeAgentCredentialStore, type AgentCredentialStore } from "./agent-auth-store.js";
+import { NativeAgentCredentialStore, agentIdentityAccount, type AgentCredentialStore } from "./agent-auth-store.js";
 import { NativePendingAgentClaimStore } from "./agent-pending-claim.js";
 import { TEST_ENV_API_KEY_ACCOUNT, TEST_ENV_IDENTITY_ACCOUNT, agentEndpoints } from "./agent-endpoints.js";
 import { WorkosAgentAccessTokenProvider } from "./agent-access-token.js";
@@ -142,8 +142,12 @@ export async function runCli(
     // In test mode every native credential slot is namespaced to test; production keys are never read or deleted.
     const credentialStore = credentialStoreOverride
       ?? new NativeApiKeyCredentialStore(undefined, endpoints.test ? TEST_ENV_API_KEY_ACCOUNT : undefined);
+    // Profiles (QA_ARMY_PROFILE) get their own slot; test mode namespaces every slot to test.
+    // Resolved after help/version/docs so an invalid profile is a clear command error.
+    const identityAccount = agentIdentityAccount(environment.QA_ARMY_PROFILE);
     const agentCredentialStore = agentCredentialStoreOverride
-      ?? new NativeAgentCredentialStore(undefined, endpoints.test ? TEST_ENV_IDENTITY_ACCOUNT : undefined);
+      ?? new NativeAgentCredentialStore(undefined, endpoints.test
+        ? identityAccount.replace(/^agent-identity/, TEST_ENV_IDENTITY_ACCOUNT) : identityAccount);
     const agentProtocol = agentProtocolOverride ?? new WorkosAgentRegistrationClient(request, undefined, endpoints);
     const authCommand = () => new WorkosAgentAuthCommand(agentProtocol, agentCredentialStore, undefined,
       new SystemVerificationUriOpener(undefined, undefined, undefined, endpoints.appOrigin), request,
@@ -1012,3 +1016,4 @@ function requiredRunBinding(environment: Readonly<Record<string, string | undefi
   if (!value || !/^bnd_[a-f0-9]{32}$/.test(value)) throw new Error("Run-scoped Browser binding is unavailable");
   return value;
 }
+
