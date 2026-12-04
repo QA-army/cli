@@ -195,6 +195,12 @@ patch. The server rejects stale versions. Each Test has one Group, and `null`
 selects the Project's Default group. There is no separate membership collection. `groups run` dispatches an explicit
 selection using the canonical Run API; see the selection contract below.
 
+A Web Test can choose its runtime with `"execution_runtime": "e2e"` in that
+definition: its manual and scheduled Runs then execute the saved steps with
+[e2e](https://e2e.com) on the same browser, live view and evidence. `null`
+restores the default; omitting the field keeps the current value. PR and
+deployment Runs always use the default runtime.
+
 Evidence output contains stable metadata only. Download an artifact with
 `qa-army evidence download --evidence evd_... --output new-file.png`. The command
 creates a private file without overwriting an existing file, verifies SHA-256
