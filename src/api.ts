@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MIT
 import { PRODUCTION_AGENT_ENDPOINTS } from "./agent-endpoints.js";
 import { evidenceMetadata } from "./evidence-metadata.js";
+export interface RunCharge {
+  readonly state: "RESERVED" | "CONSUMED" | "RELEASED";
+  readonly units: number;
+}
+
 export interface RunReceipt {
   readonly id: string;
   readonly status: RunStatus;
@@ -12,6 +17,7 @@ export interface RunReceipt {
   readonly context_schema_version: 1 | 2 | 3 | 4 | 5;
   readonly test_version?: number | null;
   readonly journey?: Readonly<Record<string, unknown>>;
+  readonly charge?: RunCharge | null;
   readonly context_hash: string;
   readonly resolved_at: string;
   readonly cancellation_requested_at: string | null;
@@ -107,6 +113,10 @@ export class VenkatApi {
     return this.call(path, method, body, idempotencyKey ?? (method === "POST" ? randomUUID() : undefined), version);
   }
 
+  async fetchSigned(url: URL, signal?: AbortSignal): Promise<Response> {
+    return this.request(url, { redirect: "error", ...(signal ? { signal } : {}) });
+  }
+
   private async call(
     path: string,
     method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
@@ -192,6 +202,7 @@ function parseRun(value: unknown, appOrigin: string): RunReceipt {
     context_schema_version: run.context_schema_version, context_hash: hash,
     ...(run.test_version !== undefined ? {test_version: frozenTestVersion(run.test_version)} : {}),
     ...(run.journey ? {journey:record(run.journey)} : {}),
+    ...(run.charge !== undefined ? { charge: parseRunCharge(run.charge) } : {}),
     resolved_at: string(run.resolved_at),
     cancellation_requested_at: nullableString(run.cancellation_requested_at),
     completed_at: nullableString(run.completed_at), outcome_summary: nullableString(run.outcome_summary),
@@ -241,4 +252,16 @@ function frozenTestVersion(value: unknown): number | null {
   if (value === null) return null;
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) throw new Error('QA.army returned an invalid immutable Test version');
   return value;
+}
+
+function parseRunCharge(value: unknown): RunCharge | null {
+  if (value === null) return null;
+  const charge = record(value);
+  if (charge.state !== "RESERVED" && charge.state !== "CONSUMED" && charge.state !== "RELEASED") {
+    invalid();
+  }
+  if (typeof charge.units !== "number" || !Number.isInteger(charge.units) || charge.units < 0 || charge.units > 12) {
+    invalid();
+  }
+  return charge as unknown as RunCharge;
 }

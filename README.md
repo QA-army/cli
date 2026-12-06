@@ -112,7 +112,7 @@ qa-army prs cancel --verification prv_... --request-key cancel-pr-001
 qa-army prs promote --verification prv_... --test tst_... --group tgr_... --request-key promote-pr-001
 ```
 
-A governed claimed WorkOS agent can use `prs list`, `prs get`, and explicit `prs rerun` within the claiming user's authorized Workspace. Dynamic settings, configuration, usage, cancellation, and promotion require a supported user session or profile credential. Deployment-watch updates require a claiming user who is a current Workspace OWNER. The server retains preview qualification, current-revision checks, idempotency, and Run limits.
+A governed claimed WorkOS agent can use `prs list`, `prs get`, and explicit `prs rerun` within the claiming user's authorized Workspace. Dynamic settings, configuration, usage, cancellation, and promotion require a supported user session or profile API key. Project integration listing (`projects integrations`) and deployment-watch management (`prs watch`, `prs watch-update`) accept a user session or profile API key; deployment-watch updates also accept a claiming user who is a current Workspace OWNER. `prs get --verification prv_...` returns `verification.check_run_id` and `verification.a2ui` when available, and `runs get --run run_...` preserves `charge` (`{ state, units } | null`). The server retains preview qualification, current-revision checks, idempotency, and Run limits.
 
 Enable dynamic tests only after configuring the matching Vercel Project and confirming sandbox safety. Planning is included; each completed generated Test consumes one shared Workspace Run. `prs rerun` may consume up to three new Runs. Do not automatically rerun ambiguous mutations.
 
@@ -157,9 +157,11 @@ registration until `claim_expires_at`.
 Group and Test management use the same claimed WorkOS agent identity as setup.
 Run `qa-army auth agent-register` once; the server binds that identity to the
 claiming user's current Workspace membership. It can create/read/update Tests,
-manage Test Groups, and create/start/cancel Runs and inspect evidence. This does
-not grant Test deletion, Test Account secrets, billing, member administration or
-other owner-only operations. Never copy browser session credentials or put
+manage Test Groups, archive Tests (`tests archive`: a soft archive scoped to the
+Workspace; the Test, steps and Run history are kept, and recovery goes through
+support), and create/start/cancel Runs and inspect evidence. It does not grant
+Test Account secrets, billing, member administration or other owner-only
+operations. Never copy browser session credentials or put
 secrets in Test instructions.
 
 Each agent identity lives in its own native keyring slot (service `qa.army.cli`).
@@ -178,7 +180,8 @@ variable is an error, so production endpoints can never be redirected.
 
 `qa-army status --json` reports the selected credential source without printing
 its secret. Existing governed `QA_ARMY_API_KEY`, `QA_ARMY_ACCESS_TOKEN` /
-`VENKAT_ACCESS_TOKEN` injection and native profile keys remain supported; no
+`VENKAT_ACCESS_TOKEN` injection and native profile keys remain supported across
+`setup`, Tests, Groups, Runs, and `projects integrations`; no
 second credential is needed for the claimed agent's Test management workflow.
 
 | Operation | Command |
@@ -197,6 +200,12 @@ settings and journey metadata; do not send the entire GET envelope or a partial
 patch. The server rejects stale versions. Each Test has one Group, and `null`
 selects the Project's Default group. There is no separate membership collection. `groups run` dispatches an explicit
 selection using the canonical Run API; see the selection contract below.
+
+A Web Test can choose its runtime with `"execution_runtime": "e2e"` in that
+definition: its manual and scheduled Runs then execute the saved steps with
+[e2e](https://e2e.com) on the same browser, live view and evidence. `null`
+restores the default; omitting the field keeps the current value. PR and
+deployment Runs always use the default runtime.
 
 Evidence output contains stable metadata only. Download an artifact with
 `qa-army evidence download --evidence evd_... --output new-file.png`. The command
@@ -243,9 +252,8 @@ Use the repository ID and actual Group IDs returned by the API. Read first and
 include every Group you intend to keep; this replaces the selection, with no
 hidden merge. At most 50 unique same-Project Groups are allowed; an enabled
 watch needs at least one. The same claimed WorkOS identity can manage the watch
-when its claiming user is a current Workspace OWNER. It cannot create a watch,
-change its repository, reconnect GitHub, or grant provider consent. Profile API
-keys and provisional setup credentials do not authorize these watch operations.
+when its claiming user is a current Workspace OWNER. Profile API keys and user
+sessions also authorize these watch operations; provisional setup credentials do not.
 
 The receipt contains `deployment_watch`, including its new `version`. PUT has
 no `If-Match` or idempotency-key contract: after an uncertain response, read back

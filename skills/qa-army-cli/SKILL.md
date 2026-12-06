@@ -42,11 +42,16 @@ waiting and report the terminal receipt when it arrives.
 - Never put an API key, WorkOS user code, claim token, assertion, refresh token,
   or access token in a command argument, file, log, or response.
 - Use the native credential store. An injected `QA_ARMY_ACCESS_TOKEN` or
-  `QA_ARMY_API_KEY` is acceptable only through the caller's secret mechanism.
+  `QA_ARMY_API_KEY` is acceptable only through the caller's secret mechanism,
+  and both work with `qa-army setup` as well as Workspace, Project, Test, Run,
+  and Group A integration/PR operations.
 - The same claimed WorkOS agent identity supports Test Group management, full
-  versioned Test updates and Run cancellation. No second credential is needed.
-  Test deletion and credential/admin operations remain outside that capability.
-- A claimed agent identity may be sent only to `https://api.qa.army`.
+  versioned Test updates, Test archive (soft and Workspace-scoped; the Test and
+  its history are kept) and Run cancellation. No second credential is needed.
+  Credential and admin operations remain outside that capability. Archive a
+  Test only when the user asked for it.
+- A claimed agent identity (or native keyring profile key) may be sent only to
+  `https://api.qa.army`.
 - On `401`, let the CLI re-exchange once. On `403`, follow the returned
   machine-actionable remediation; do not broaden scope or substitute a user
   credential silently.
@@ -94,7 +99,7 @@ total, no card and no renewal; for more capacity, Upgrade or Get started.
      --input '{"enabled":true,"max_tests":3,"test_account_ids":[],"sandbox_confirmed":true}'
    qa-army prs usage --workspace wsp_...
    ```
-3. Attach saved Test Groups for regression on preview deploys (OWNER claim):
+3. Attach saved Test Groups for regression on preview deploys (user session, profile API key, or OWNER claim):
    ```bash
    qa-army prs watch --integration int_...
    qa-army prs watch-update --integration int_... --input \
@@ -111,6 +116,10 @@ qa-army prs get --verification prv_...
 qa-army prs approval-links --project prj_... --json
 qa-army runs list --test tst_... --trigger deploy
 ```
+
+`qa-army prs get --verification prv_...` preserves `verification.check_run_id`
+and `verification.a2ui` when present, and `qa-army runs get --run run_...`
+preserves `charge` (`{ state, units } | null`).
 
 A claimed WorkOS agent may use `prs list`, `prs get`, and explicit
 `prs rerun --verification prv_... --request-key rerun-pr-001`. Explain that a
@@ -137,18 +146,28 @@ preparing the final QA result.
 
 ## Organize and inspect E2E evidence
 
-Use `groups list/create/get/update` for native Test Groups. Move a Test or change
-its enabled state with the current version and full `tests update` definition,
-preserving steps, settings and journey metadata. Each Test belongs to one Group.
+Use `groups list/create/get/update` for native Test Groups and
+`groups add-test/remove-test` for many-to-many Group memberships. Move a Test or
+change its enabled state with the current version and full `tests update`
+definition, preserving steps, settings and journey metadata. Use
+`tests list --include-archived --group <groupId> --limit <n> --before <ts>` for
+pagination and archive filtering, `tests run --group <groupId>` to execute a
+Group, `projects integrations/test-accounts/archive/unarchive` and
+`workspaces archive/unarchive/delete/star/unstar` for workspace and project
+lifecycle (passwords/secrets are never exposed), and `<command> --help` or
+`docs <topic>` for per-command JSON documentation.
 
-CLI 0.2.10+ provides `runs evidence --run <runId>` for finalized artifact metadata
-and `evidence download --evidence <evidenceId> --output <new-file>` for
+CLI 0.2.10+ provides `runs evidence --run <runId>` (and `--open` /
+`evidence open --evidence <evidenceId>`) for finalized artifact metadata and
+inline SHA-256 verified text/JSON inspection, and
+`evidence download --evidence <evidenceId> --output <new-file>` for
 integrity-verified bytes. Signed access URLs must never enter logs or reports.
 MCP provides `runs.evidence`; use CLI for artifact downloads.
 
-`groups run` takes explicit Project/Group IDs, a stable `--request-key` and
-`--input` JSON containing `selection` (1–20 `{test_id, version}` entries). Each
-enabled selected Test creates a normal Run; explain that consumption. Missing
-immutable version proof blocks start. Inspect partial receipts and reconcile
-known Run IDs before retrying with the same selection/key; do not silently
-resnapshot or retry uncertain mutations. A dispatch receipt is never a pass.
+`groups run` (and `tests run --group`) takes explicit Project/Group IDs, a stable
+`--request-key` and `--input` JSON containing `selection` (1–20 `{test_id,
+version}` entries). Each enabled selected Test creates a normal Run; explain
+that consumption. Missing immutable version proof blocks start. Inspect partial
+receipts and reconcile known Run IDs before retrying with the same
+selection/key; do not silently resnapshot or retry uncertain mutations. A
+dispatch receipt is never a pass.

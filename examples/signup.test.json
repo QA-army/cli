@@ -15,7 +15,10 @@
     {
       "type": "act",
       "instruction": "Open the Project homepage",
-      "enabled": true
+      "enabled": true,
+      "verification": {
+        "expectation": "The homepage is visible with a Get started link"
+      }
     },
     {
       "type": "assert",
@@ -25,7 +28,10 @@
     {
       "type": "act",
       "instruction": "Click Get started",
-      "enabled": true
+      "enabled": true,
+      "verification": {
+        "expectation": "The signup form is visible"
+      }
     },
     {
       "type": "assert",

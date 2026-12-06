@@ -95,6 +95,39 @@ describe("deterministic agent setup", () => {
     expect(api.create).toHaveBeenCalledOnce();
   });
 
+  it("reuses the existing www Project when the apex URL redirects there (AO-17)", async () => {
+    const operation = vi.fn(async (path: string, method = "GET") => {
+      if (path === "/v1/session") return session();
+      if (path === "/v1/workspaces") return { workspaces: [{ id: ids.workspace }] };
+      if (path.endsWith("/projects") && method === "GET") return { projects: [project()] };
+      if (path.endsWith("/tests") && method === "POST") return { test: { id: ids.test, project_id: ids.project } };
+      if (path.endsWith("/tests")) return { tests: [{ id: ids.test }] };
+      throw new Error(`Unexpected ${method} ${path}`);
+    });
+    const resolveFinalUrl = vi.fn(async () => "https://www.qa.army/pricing");
+    const receipt = await setupProject(fakeApi(operation, true), { appUrl: "https://qa.army", projectName: "QA.army", test: authoredTest },
+      { ...runtime(), resolveFinalUrl });
+    expect(resolveFinalUrl).toHaveBeenCalledWith("https://qa.army/");
+    expect(receipt).toMatchObject({ project_id: ids.project, project_reused: true });
+    expect(operation.mock.calls.some(([path, method]) => String(path).endsWith("/projects") && method === "POST")).toBe(false);
+  });
+
+  it("creates a missing Project on the redirected origin, keeping the requested path (AO-17)", async () => {
+    const bodies: unknown[] = [];
+    const operation = vi.fn(async (path: string, method = "GET", body?: unknown) => {
+      if (path === "/v1/session") return session();
+      if (path === "/v1/workspaces") return { workspaces: [{ id: ids.workspace }] };
+      if (path.endsWith("/projects") && method === "GET") return { projects: [] };
+      if (path.endsWith("/projects") && method === "POST") { bodies.push(body); return { project: project() }; }
+      if (path.endsWith("/tests") && method === "POST") return { test: { id: ids.test, project_id: ids.project } };
+      if (path.endsWith("/tests")) return { tests: [] };
+      throw new Error(`Unexpected ${method} ${path}`);
+    });
+    await setupProject(fakeApi(operation, false), { appUrl: "http://example.test/app", projectName: "Example", test: authoredTest },
+      { ...runtime(), resolveFinalUrl: async () => "https://www.example.test/login?next=%2Fapp" });
+    expect(bodies).toEqual([expect.objectContaining({ target: { url: "https://www.example.test/app" } })]);
+  });
+
   it("reuses the authored payload key across object key order but distinguishes changed steps", async () => {
     const operation = vi.fn(async (path: string, method?: string) => {
       if (path === "/v1/session") return session();

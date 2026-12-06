@@ -13,6 +13,8 @@ export interface SetupRuntime {
   readonly now: () => number;
   readonly sleep: (milliseconds: number) => Promise<void>;
   readonly runTimeoutMs: number;
+  /** Final URL after HTTP redirects (e.g. qa.army -> www.qa.army); undefined when unknown. */
+  readonly resolveFinalUrl?: (url: string) => Promise<string | undefined>;
 }
 
 export interface SetupReceipt {
@@ -42,7 +44,33 @@ const defaultRuntime: SetupRuntime = {
   now: () => performance.now(),
   sleep: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
   runTimeoutMs: 15 * 60_000,
+  resolveFinalUrl: followRedirects,
 };
+
+async function followRedirects(url: string): Promise<string | undefined> {
+  try {
+    const response = await fetch(url, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(8_000) });
+    await response.body?.cancel().catch(() => undefined);
+    return response.url || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The application URL on the origin it finally redirects to, keeping the requested path
+ * (a redirect to a login or locale page must not become the Project target). */
+async function canonicalTargetUrl(appUrl: string, runtime: SetupRuntime): Promise<string> {
+  const final = runtime.resolveFinalUrl ? await runtime.resolveFinalUrl(appUrl) : undefined;
+  if (!final) return appUrl;
+  let finalUrl: URL;
+  try { finalUrl = new URL(final); } catch { return appUrl; }
+  if (!/^https?:$/.test(finalUrl.protocol) || finalUrl.username || finalUrl.password) return appUrl;
+  const target = new URL(appUrl);
+  if (finalUrl.origin === target.origin) return appUrl;
+  target.protocol = finalUrl.protocol;
+  target.host = finalUrl.host;
+  return canonicalAppUrl(target.toString());
+}
 
 export async function setupProject(
   api: VenkatApi,
@@ -97,7 +125,11 @@ export async function setupProject(
         `/v1/workspaces/${encodeURIComponent(workspace.id)}/projects`,
       ), api.appOrigin))
     : [Promise.resolve([] as readonly ProjectReceipt[])])).flat();
-  const matches = projects.filter((project) => project.type === "web" && canonicalAppUrl(project.targetLabel) === appUrl);
+  // Match the URL as given and the one it redirects to, so an existing www Project is reused
+  // for an apex URL instead of creating a duplicate (AO-17).
+  const targetUrl = await canonicalTargetUrl(appUrl, runtime);
+  const candidates = new Set([appUrl, targetUrl]);
+  const matches = projects.filter((project) => project.type === "web" && candidates.has(canonicalAppUrl(project.targetLabel)));
   if (matches.length > 1) throw new Error("Multiple QA.army Projects match this application URL; select one before continuing");
 
   let project = matches[0];
@@ -105,8 +137,8 @@ export async function setupProject(
   if (!project) {
     project = parseCreatedProject(await api.operation(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/projects`, "POST",
-      { name: projectName, description: null, type: "web", target: { url: appUrl } },
-      undefined, stableKey("project", workspaceId, appUrl),
+      { name: projectName, description: null, type: "web", target: { url: targetUrl } },
+      undefined, stableKey("project", workspaceId, targetUrl),
     ), api.appOrigin);
   }
   if (project.workspaceId !== workspaceId && (!projectReused || input.workspaceId)) {
