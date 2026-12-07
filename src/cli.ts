@@ -38,6 +38,7 @@ const supportedCommands = [
   "evidence open", "evidence download",
   "api-keys list", "api-keys create", "api-keys revoke",
   "memories questions", "memories answer", "memories list", "memories create", "memories update", "memories approve", "memories reject", "memories archive", "memories delete", "memories clear", "memories settings", "memories graph", "memories summary", "memories import", "memories history",
+  "signals send", "signals list",
   "capabilities", "docs", "request capability",
 ] as const;
 
@@ -68,6 +69,7 @@ const apiActions: Readonly<Record<string, readonly string[]>> = {
   tests: ["list", "get", "create", "update", "archive", "delete", "run"],
   evidence: ["open", "download"],
   runs: ["list", "create", "get", "start", "watch", "wait", "cancel", "evidence"],
+  signals: ["send", "list"],
 };
 
 export interface CliIo {
@@ -483,6 +485,23 @@ async function execute(api: VenkatApi, resource: string, action: string, flags: 
       return api.operation(`/v1/projects/${id(flags, "--project", "prj")}/builds`, "POST", input(), undefined, key);
     }
     case "builds.complete": onlyFlags(flags, ["--build"]); return api.operation(`/v1/builds/${id(flags, "--build", "nbd")}/complete`, "POST", {});
+    case "signals.send": {
+      onlyFlags(flags, ["--project", "--message", "--persona", "--source", "--request-key"]);
+      const key = flags.get("--request-key");
+      if (key !== undefined && !/^[A-Za-z0-9_.:-]{8,128}$/.test(key)) throw new Error("--request-key must be 8-128 safe characters");
+      return api.operation(
+        `/v1/projects/${id(flags, "--project", "prj")}/signals`,
+        "POST",
+        {
+          message: required(flags, "--message"),
+          ...(flags.has("--persona") ? { persona_id: rawId(flags, "--persona", "per") } : {}),
+          ...(flags.has("--source") ? { source: required(flags, "--source") } : {}),
+        },
+        undefined,
+        key,
+      );
+    }
+    case "signals.list": onlyFlags(flags, ["--project"]); return api.operation(`/v1/projects/${id(flags, "--project", "prj")}/signals`);
     case "workspaces.list": onlyFlags(flags, ["--include-archived"]); {
       const inc = optionalBooleanFlag(flags, "--include-archived");
       return api.operation(inc === undefined ? "/v1/workspaces" : `/v1/workspaces?include_archived=${inc}`);
@@ -919,15 +938,15 @@ function required(flags: ReadonlyMap<string, string>, name: string) {
   return value;
 }
 
-function rawId(flags: ReadonlyMap<string, string>, name: string, prefix: "wsp" | "prj" | "tgr" | "tst" | "run" | "key" | "mem" | "nbd" | "prv" | "int" | "evd") {
+function rawId(flags: ReadonlyMap<string, string>, name: string, prefix: "wsp" | "prj" | "tgr" | "tst" | "run" | "key" | "mem" | "nbd" | "prv" | "int" | "evd" | "per") {
   return validateId(required(flags, name), prefix, name);
 }
 
-function id(flags: ReadonlyMap<string, string>, name: string, prefix: "wsp" | "prj" | "tgr" | "tst" | "run" | "key" | "mem" | "nbd" | "prv" | "int" | "evd") {
+function id(flags: ReadonlyMap<string, string>, name: string, prefix: "wsp" | "prj" | "tgr" | "tst" | "run" | "key" | "mem" | "nbd" | "prv" | "int" | "evd" | "per") {
   return encodeURIComponent(rawId(flags, name, prefix));
 }
 
-function validateId(value: string, prefix: "wsp" | "prj" | "tgr" | "tst" | "run" | "key" | "mem" | "nbd" | "prv" | "int" | "evd", label: string) {
+function validateId(value: string, prefix: "wsp" | "prj" | "tgr" | "tst" | "run" | "key" | "mem" | "nbd" | "prv" | "int" | "evd" | "per", label: string) {
   if (!new RegExp(`^${prefix}_[a-f0-9]{32}$`).test(value)) throw new Error(`${label} is invalid`);
   return value;
 }

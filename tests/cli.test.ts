@@ -1020,3 +1020,49 @@ describe("published Test example (AO-8)", () => {
     for (const act of acts) expect(act.verification?.expectation?.trim()).toBeTruthy();
   });
 });
+
+describe("P3 signals CLI parity", () => {
+  it("dispatches signals send and signals list against /v1/projects/{id}/signals preserving --request-key", async () => {
+    const calls: { url: string; method: string; key: string | null; body: unknown }[] = [];
+    const fetchMock: typeof fetch = async (input, init) => {
+      const headers = new Headers(init?.headers);
+      calls.push({
+        url: String(input),
+        method: init?.method ?? "GET",
+        key: headers.get("idempotency-key"),
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      });
+      return json({ signal: { id: `sig_${"1".repeat(32)}`, status: "QUEUED" } }, init?.method === "POST" ? 202 : 200);
+    };
+    const projectId = `prj_${"a".repeat(32)}`;
+    const personaId = `per_${"b".repeat(32)}`;
+    const env = { QA_ARMY_ACCESS_TOKEN: "tok_test_123", QA_ARMY_API_URL: "https://api.qa.army" };
+    const out: string[] = [];
+
+    expect(await runCli(
+      ["signals", "send", "--project", projectId, "--message", "Checkout 500 spike", "--persona", personaId, "--source", "posthog", "--request-key", "sig-req-001"],
+      env,
+      { out: (s) => out.push(s), error: vi.fn() },
+      fetchMock,
+    )).toBe(0);
+    expect(calls[0]).toEqual({
+      url: `https://api.qa.army/v1/projects/${projectId}/signals`,
+      method: "POST",
+      key: "sig-req-001",
+      body: { message: "Checkout 500 spike", persona_id: personaId, source: "posthog" },
+    });
+
+    expect(await runCli(
+      ["signals", "list", "--project", projectId],
+      env,
+      { out: (s) => out.push(s), error: vi.fn() },
+      fetchMock,
+    )).toBe(0);
+    expect(calls[1]).toEqual({
+      url: `https://api.qa.army/v1/projects/${projectId}/signals`,
+      method: "GET",
+      key: null,
+      body: null,
+    });
+  });
+});
