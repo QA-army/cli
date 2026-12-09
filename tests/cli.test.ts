@@ -1066,3 +1066,140 @@ describe("P3 signals CLI parity", () => {
     });
   });
 });
+
+describe("concurrent Project and Regression Suite trigger (tests run --project --parallel)", () => {
+  it("dispatches 15 enabled Tests across watched Regression Test Groups concurrently and waits for all 15", async () => {
+    const projectId = `prj_${"c".repeat(32)}`;
+    const integrationId = `int_${"d".repeat(32)}`;
+    const groupIds = Array.from({ length: 5 }, (_, i) => `tgr_${String(i + 1).padStart(32, "0")}`);
+    const excludedGroupId = `tgr_${"9".repeat(32)}`;
+    const activeTests = Array.from({ length: 15 }, (_, i) => ({
+      id: `tst_${String(i + 1).padStart(32, "0")}`,
+      project_id: projectId,
+      group_id: groupIds[i % 5]!,
+      group_ids: i === 0 ? [groupIds[0]!, groupIds[1]!] : [groupIds[i % 5]!],
+      enabled: true,
+      version: 3,
+    }));
+    const excludedTests = [
+      { id: `tst_${"e".repeat(32)}`, project_id: projectId, group_id: excludedGroupId, group_ids: [excludedGroupId], enabled: true, version: 1 },
+      { id: `tst_${"f".repeat(32)}`, project_id: projectId, group_id: groupIds[0]!, group_ids: [groupIds[0]!], enabled: false, version: 2 },
+    ];
+
+    let inFlightStarts = 0;
+    let peakConcurrentStarts = 0;
+    let releaseStarts!: () => void;
+    const allFifteenInFlight = new Promise<void>((resolve) => {
+      releaseStarts = resolve;
+    });
+    const runToTest = new Map<string, { testId: string; groupId: string }>();
+
+    const fetchMock: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.endsWith(`/v1/integrations/${integrationId}/deployment-watch`)) {
+        return json({ deployment_watch: { project_id: projectId, repository_id: "1403867642", test_group_ids: groupIds, enabled: true } });
+      }
+      if (url.includes(`/v1/projects/${projectId}/tests?`)) {
+        return json({ tests: [...activeTests, ...excludedTests], has_more: false, next_before: null });
+      }
+      const groupMatch = url.match(/\/v1\/test-groups\/(tgr_[a-f0-9]{32})$/);
+      if (groupMatch && method === "GET") {
+        return json({ test_group: { id: groupMatch[1]!, project_id: projectId, name: "Group", version: 1 } });
+      }
+      const testMatch = url.match(/\/v1\/tests\/(tst_[a-f0-9]{32})$/);
+      if (testMatch && method === "GET") {
+        const found = activeTests.find((t) => t.id === testMatch[1]!);
+        if (!found) return json({ error: { message: "Not found" } }, 404);
+        return json({ test: found });
+      }
+      if (url.endsWith("/v1/runs") && method === "POST") {
+        const body = JSON.parse(String(init?.body)) as { test_id: string };
+        const found = activeTests.find((t) => t.id === body.test_id)!;
+        const idx = activeTests.indexOf(found);
+        const runId = `run_${String(idx + 1).padStart(32, "0")}`;
+        runToTest.set(runId, { testId: found.id, groupId: found.group_id });
+        return json({
+          run: {
+            ...runObject("READY"),
+            id: runId,
+            project_id: projectId,
+            test_group_id: found.group_id,
+            test_id: found.id,
+            run_url: `https://app.qa.army/dashboard/first/projects/${projectId}/tests/${found.id}/runs/${runId}`,
+            test_version: found.version,
+            context_schema_version: 5,
+          },
+        }, 201);
+      }
+      const startMatch = url.match(/\/v1\/runs\/(run_[a-f0-9]{32})\/start$/);
+      if (startMatch && method === "POST") {
+        inFlightStarts += 1;
+        peakConcurrentStarts = Math.max(peakConcurrentStarts, inFlightStarts);
+        if (inFlightStarts === 15) releaseStarts();
+        await allFifteenInFlight;
+        inFlightStarts -= 1;
+        const meta = runToTest.get(startMatch[1]!)!;
+        return json({
+          run: {
+            ...runObject("QUEUED"),
+            id: startMatch[1]!,
+            project_id: projectId,
+            test_group_id: meta.groupId,
+            test_id: meta.testId,
+            run_url: `https://app.qa.army/dashboard/first/projects/${projectId}/tests/${meta.testId}/runs/${startMatch[1]!}`,
+            test_version: 3,
+            context_schema_version: 5,
+          },
+        }, 202);
+      }
+      const getRunMatch = url.match(/\/v1\/runs\/(run_[a-f0-9]{32})$/);
+      if (getRunMatch && method === "GET") {
+        const meta = runToTest.get(getRunMatch[1]!)!;
+        return json({
+          run: {
+            ...runObject("PASSED"),
+            id: getRunMatch[1]!,
+            project_id: projectId,
+            test_group_id: meta.groupId,
+            test_id: meta.testId,
+            run_url: `https://app.qa.army/dashboard/first/projects/${projectId}/tests/${meta.testId}/runs/${getRunMatch[1]!}`,
+            test_version: 3,
+            context_schema_version: 5,
+          },
+        });
+      }
+      throw new Error(`Unexpected ${method} ${url}`);
+    };
+
+    const out: string[] = [];
+    const err: string[] = [];
+    const exitCode = await runCli(
+      ["tests", "run", "--project", projectId, "--integration", integrationId, "--parallel", "15", "--request-key", "reg-suite-15", "--wait", "--interval", "100"],
+      { QA_ARMY_ACCESS_TOKEN: "tok_test_123", QA_ARMY_API_URL: "https://api.qa.army" },
+      { out: (s) => out.push(s), error: (s) => err.push(s) },
+      fetchMock,
+    );
+    expect(err).toEqual([]);
+    expect(exitCode).toBe(0);
+    expect(peakConcurrentStarts).toBe(15);
+    const parsed = JSON.parse(out[0]!);
+    expect(parsed.command_status).toBe("COMPLETED");
+    expect(parsed.status).toBe("DISPATCHED");
+    expect(parsed.parallel).toBe(15);
+    expect(parsed.group_ids).toEqual(groupIds);
+    expect(parsed.children).toHaveLength(15);
+    expect(parsed.runs).toHaveLength(15);
+    expect(parsed.runs.every((r: { status: string }) => r.status === "PASSED")).toBe(true);
+  });
+
+  it("advertises tests run --project, --integration, and --parallel as supported capabilities", async () => {
+    const out: string[] = [];
+    expect(await runCli(["capabilities", "--json"], {}, { out: (s) => out.push(s), error: vi.fn() })).toBe(0);
+    const inventory = JSON.parse(out[0]!);
+    expect(inventory.supported).toContain("tests run --project");
+    expect(inventory.supported).toContain("tests run --integration");
+    expect(inventory.supported).toContain("tests run --parallel");
+    expect(inventory.request_capability).not.toContain("tests run --parallel");
+  });
+});

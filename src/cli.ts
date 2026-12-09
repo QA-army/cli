@@ -14,7 +14,7 @@ import { TEST_ENV_API_KEY_ACCOUNT, TEST_ENV_IDENTITY_ACCOUNT, agentEndpoints } f
 import { WorkosAgentAccessTokenProvider } from "./agent-access-token.js";
 import { WorkosAgentRegistrationClient, type AgentRegistrationProtocol } from "./workos-agent-registration.js";
 import { downloadEvidence, openEvidence } from "./evidence-download.js";
-import { runGroup, type GroupRunInput } from "./group-run.js";
+import { runGroup, runProject, type GroupRunInput } from "./group-run.js";
 import { setupProject } from "./setup.js";
 
 export const QA_ARMY_CLI_VERSION = "0.2.13";
@@ -33,7 +33,7 @@ const supportedCommands = [
   "projects list", "projects create", "projects archive", "projects unarchive", "projects star", "projects unstar", "projects integrations", "projects test-accounts", "projects agent-email", "projects agent-email-prepare",
   "members list", "invitations create",
   "groups list", "groups get", "groups create", "groups update", "groups run", "groups add-test", "groups remove-test",
-  "tests list", "tests get", "tests create", "tests update", "tests archive", "tests delete", "tests run", "tests run --group",
+  "tests list", "tests get", "tests create", "tests update", "tests archive", "tests delete", "tests run", "tests run --group", "tests run --project", "tests run --integration", "tests run --parallel",
   "runs list", "runs create", "runs get", "runs start", "runs watch", "runs wait", "runs cancel", "runs evidence",
   "evidence open", "evidence download",
   "api-keys list", "api-keys create", "api-keys revoke",
@@ -45,7 +45,7 @@ const supportedCommands = [
 const requestedTestRunFlags = [
   "--local", "--env", "--environment", "--project-environment-id",
   "--url", "--mode", "--platform", "--device-model", "--app-id", "--headed",
-  "--browser", "--output", "--parallel", "--debug", "--system-prompt-file",
+  "--browser", "--output", "--debug", "--system-prompt-file",
 ] as const;
 
 const requestedCommands = [
@@ -383,7 +383,7 @@ async function executeTestRun(api: VenkatApi, args: readonly string[], io: CliIo
     if (positional || options.has("--test")) {
       throw new Error("Pass either --test or --group, not both");
     }
-    onlyFlags(options, ["--group", "--project", "--request-key", "--timeout", "--interval"]);
+    onlyFlags(options, ["--group", "--project", "--parallel", "--request-key", "--timeout", "--interval"]);
     const groupId = rawId(options, "--group", "tgr");
     let projectId = options.has("--project") ? rawId(options, "--project", "prj") : undefined;
     if (!projectId) {
@@ -414,9 +414,91 @@ async function executeTestRun(api: VenkatApi, args: readonly string[], io: CliIo
     }
     if (selection.length === 0) throw new Error("No enabled Tests belong to this Test Group");
     if (selection.length > 20) throw new Error("Group Run supports up to 20 enabled Tests; pass an explicit selection to qa-army groups run");
+    const parallel = options.has("--parallel") ? positiveInteger(required(options, "--parallel"), "--parallel", 20) : undefined;
     const requestKey = options.get("--request-key") ?? randomUUID();
     if (!/^[A-Za-z0-9_.:-]{8,128}$/.test(requestKey)) throw new Error("--request-key must be 8-128 safe characters");
-    const receipt = await runGroup(api, { project_id: projectId, group_id: groupId, request_key: requestKey, selection });
+    const receipt = await runGroup(api, { project_id: projectId, group_id: groupId, request_key: requestKey, selection, ...(parallel !== undefined ? { parallel } : {}) });
+    if (!wait || receipt.status !== "DISPATCHED") {
+      io.out(JSON.stringify(receipt, null, 2));
+      return receipt.status === "DISPATCHED" ? 0 : 1;
+    }
+    const timeout = optionalDuration(options, "--timeout", 15 * 60_000, 1_000, 60 * 60_000);
+    const interval = optionalDuration(options, "--interval", 1_000, 100, 30_000);
+    const children = (receipt.children ?? []) as readonly { run_id?: unknown }[];
+    const terminalRuns = await Promise.all(children.map((child) => api.wait(validateId(String(child.run_id ?? ""), "run", "run ID"), timeout, interval)));
+    const allPassed = terminalRuns.every((run) => run.status === "PASSED");
+    io.out(JSON.stringify({
+      command_status: "COMPLETED",
+      ...receipt,
+      runs: terminalRuns,
+    }, null, 2));
+    return allPassed ? 0 : 1;
+  }
+  if (options.has("--project") || options.has("--integration")) {
+    if (positional || options.has("--test")) {
+      throw new Error("Pass either --test or --project, not both");
+    }
+    onlyFlags(options, ["--project", "--integration", "--parallel", "--request-key", "--timeout", "--interval"]);
+    const projectId = rawId(options, "--project", "prj");
+    let groupIds: string[] | undefined;
+    if (options.has("--integration")) {
+      const integrationId = rawId(options, "--integration", "int");
+      const watchReceipt = record(await api.operation(`/v1/integrations/${encodeURIComponent(integrationId)}/deployment-watch`), "QA.army returned an invalid deployment watch");
+      const watch = record(watchReceipt.deployment_watch, "QA.army returned an invalid deployment watch");
+      if (watch.project_id !== undefined && watch.project_id !== projectId) {
+        throw new Error("Integration deployment watch belongs to a different Project");
+      }
+      const rawGroupIds = Array.isArray(watch.test_group_ids) ? watch.test_group_ids : [];
+      const uniqueGroups = [...new Set(rawGroupIds.map((gid) => validateId(String(gid ?? ""), "tgr", "test group ID")))];
+      if (uniqueGroups.length === 0) throw new Error("Integration deployment watch has no configured Regression Test Groups");
+      groupIds = uniqueGroups;
+    }
+    const groupSet = groupIds ? new Set(groupIds) : null;
+    const seen = new Set<string>();
+    const selection: { test_id: string; version: number }[] = [];
+    let before: string | undefined;
+    while (true) {
+      const query = new URLSearchParams({ limit: "100" });
+      if (before) query.set("before", before);
+      const page = record(await api.operation(`/v1/projects/${encodeURIComponent(projectId)}/tests?${query.toString()}`), "QA.army returned an invalid Tests list");
+      const tests = Array.isArray(page.tests) ? page.tests : [];
+      for (const candidate of tests) {
+        const entry = record(candidate, "QA.army returned an invalid Test summary");
+        if (entry.enabled !== true) continue;
+        if (groupSet) {
+          const matchesPrimary = typeof entry.group_id === "string" && groupSet.has(entry.group_id);
+          const matchesMany = Array.isArray(entry.group_ids) && entry.group_ids.some((gid) => typeof gid === "string" && groupSet.has(gid));
+          if (!matchesPrimary && !matchesMany) continue;
+        }
+        const testId = validateId(String(entry.id ?? ""), "tst", "test ID");
+        if (seen.has(testId)) continue;
+        seen.add(testId);
+        const ver = Number(entry.version);
+        if (!Number.isSafeInteger(ver) || ver < 1) throw new Error("QA.army returned an invalid Test version");
+        selection.push({ test_id: testId, version: ver });
+      }
+      if (page.has_more === true && typeof page.next_before === "string" && page.next_before) {
+        before = page.next_before;
+      } else {
+        break;
+      }
+    }
+    if (selection.length === 0) {
+      throw new Error(groupSet ? "No enabled Tests belong to the Regression Test Groups" : "No enabled Tests belong to this Project");
+    }
+    if (selection.length > 50) throw new Error("Project Run supports up to 50 enabled Tests");
+    const parallel = options.has("--parallel")
+      ? positiveInteger(required(options, "--parallel"), "--parallel", 50)
+      : Math.min(selection.length, 25);
+    const requestKey = options.get("--request-key") ?? randomUUID();
+    if (!/^[A-Za-z0-9_.:-]{8,128}$/.test(requestKey)) throw new Error("--request-key must be 8-128 safe characters");
+    const receipt = await runProject(api, {
+      project_id: projectId,
+      ...(groupIds ? { group_ids: groupIds } : {}),
+      request_key: requestKey,
+      selection,
+      parallel,
+    });
     if (!wait || receipt.status !== "DISPATCHED") {
       io.out(JSON.stringify(receipt, null, 2));
       return receipt.status === "DISPATCHED" ? 0 : 1;
@@ -835,20 +917,23 @@ const subcommandDocs: Readonly<Record<string, SubcommandDoc>> = {
     examples: ['qa-army tests create --project prj_... --input \'{"name":"Smoke","enabled":true,"allow_web_search":false,"deep_thinking":false,"steps":[{"type":"assert","instruction":"Heading visible","enabled":true}]}\''],
   },
   "tests run": {
-    usage: "qa-army tests run (--test tst_... | --group tgr_... [--project prj_...] [--request-key KEY]) [--wait] [--timeout MS] [--interval MS]",
-    summary: "Create and start a cloud Run for one Test or every enabled Test in a Test Group.",
+    usage: "qa-army tests run (--test tst_... | --group tgr_... [--project prj_...] | --project prj_... [--integration int_...]) [--parallel N] [--request-key KEY] [--wait] [--timeout MS] [--interval MS]",
+    summary: "Create and start cloud Runs for one Test, every enabled Test in a Test Group, or all enabled Tests across a Project / Regression Suite.",
     flags: [
       "--test tst_...         Run a single Test",
       "--group tgr_...        Run all enabled Tests in a Test Group (1-20 Tests)",
-      "--project prj_...      Optional Project ID when using --group (inferred from group if omitted)",
-      "--request-key KEY      Optional stable idempotency key (8-128 chars) for --group",
-      "--wait                 Poll until terminal state and exit 0 only if all passed",
+      "--project prj_...      Run all enabled Tests in a Project (1-50 Tests), or scope --group",
+      "--integration int_...  With --project, filter to the integration's Regression deployment-watch Test Groups",
+      "--parallel N           Concurrent Run start fan-out for --group (1-20) or --project (1-50, default min(N, 25))",
+      "--request-key KEY      Optional stable idempotency key (8-128 chars) for --group or --project",
+      "--wait                 Poll all started Runs concurrently until terminal state and exit 0 only if all passed",
       "--timeout MS           Wait timeout in ms (1000..3600000, default 900000)",
       "--interval MS          Initial poll interval in ms (100..30000, default 1000)",
     ],
     examples: [
       "qa-army tests run --test tst_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --wait --json",
-      "qa-army tests run --group tgr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --wait --json",
+      "qa-army tests run --group tgr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --parallel 5 --wait --json",
+      "qa-army tests run --project prj_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --integration int_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb --parallel 15 --wait --json",
     ],
   },
   "runs evidence": {

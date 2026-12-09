@@ -11,8 +11,8 @@ explains the intended mapping.
 | First setup | `setup`, `create test` |
 | Workspaces | `list`, `create`, `get`, `update` |
 | Projects | `list`, `create`, `star`, `unstar` |
-| Test Groups | `list`, `get`, `create`, `update`, `run` (explicit selection, 0.2.10+) |
-| Tests | `list`, `get`, `create`, `update`, `archive`, `delete`, `run` |
+| Test Groups | `list`, `get`, `create`, `update`, `add-test`, `remove-test`, `run` (explicit selection, 0.2.10+) |
+| Tests | `list`, `get`, `create`, `update`, `archive`, `delete`, `run` (`--test`, `--group`, `--project`, `--integration`, `--parallel`) |
 | Runs | `list`, `create`, `get`, `start`, `watch`, `wait`, `cancel`, `evidence` (0.2.10+) |
 | Account | `api-keys list`, `api-keys create`, `api-keys revoke` |
 

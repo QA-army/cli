@@ -151,8 +151,10 @@ Use `groups list/create/get/update` for native Test Groups and
 change its enabled state with the current version and full `tests update`
 definition, preserving steps, settings and journey metadata. Use
 `tests list --include-archived --group <groupId> --limit <n> --before <ts>` for
-pagination and archive filtering, `tests run --group <groupId>` to execute a
-Group, `projects integrations/test-accounts/archive/unarchive` and
+pagination and archive filtering, `tests run --group <groupId> [--parallel <n>]`
+to execute a Group, `tests run --project <projectId> [--integration <integrationId>] [--parallel <n>] [--wait]`
+to execute all enabled Project Tests or the watched Regression Suite concurrently across Test Groups,
+`projects integrations/test-accounts/archive/unarchive` and
 `workspaces archive/unarchive/delete/star/unstar` for workspace and project
 lifecycle (passwords/secrets are never exposed), and `<command> --help` or
 `docs <topic>` for per-command JSON documentation.
