@@ -1200,6 +1200,55 @@ describe("concurrent Project and Regression Suite trigger (tests run --project -
     expect(inventory.supported).toContain("tests run --project");
     expect(inventory.supported).toContain("tests run --integration");
     expect(inventory.supported).toContain("tests run --parallel");
+    expect(inventory.supported).toContain("tests handoff-preview");
+    expect(inventory.supported).toContain("tests handoff-mappings");
     expect(inventory.request_capability).not.toContain("tests run --parallel");
+  });
+
+  it("previews and lists 1-hop step-handoff mappings and preserves run.handoff on runs get", async () => {
+    const testId = `tst_${"4".repeat(32)}`;
+    const sourceTestId = `tst_${"5".repeat(32)}`;
+    const runId = `run_${"6".repeat(32)}`;
+    const calls: { url: string; method: string; headers?: unknown; body?: unknown }[] = [];
+    const request = vi.fn<typeof fetch>(async (url, init) => {
+      const target = String(url);
+      calls.push({ url: target, method: String(init?.method ?? "GET"), headers: init?.headers, body: init?.body });
+      if (target.endsWith("/handoff-preview")) {
+        return new Response(JSON.stringify({ status: "RESOLVED", summary: "Reuses Setup Project, Steps 1-2." }));
+      }
+      if (target.endsWith("/handoff-mappings")) {
+        return new Response(JSON.stringify({ consumer_test_id: testId, mappings: [] }));
+      }
+      if (target.endsWith(`/v1/runs/${runId}`)) {
+        return new Response(JSON.stringify({
+          run: {
+            ...runObject("PASSED"),
+            id: runId,
+            run_url: `https://app.qa.army/dashboard/first/projects/prj_${"3".repeat(32)}/tests/tst_${"4".repeat(32)}/runs/${runId}`,
+            handoff: {
+              schemaVersion: "run-handoff-receipt.v1",
+              mode: "EXECUTED_SOURCE_PREFIX",
+              statusMessage: "Used Setup Project, Steps 1-2.",
+              omittedStepCount: 1,
+              cleanupStatus: "CLEANED_UP",
+              telemetry: { hermesCalls: 0, e2eCacheHits: 1, actionModelCalls: 0, freshAssertionsExecuted: 1 },
+            },
+          },
+        }));
+      }
+      throw new Error(`Unexpected request: ${target}`);
+    });
+    const out: string[] = [];
+    const err: string[] = [];
+    const io = { out: (s: string) => out.push(s), error: (s: string) => err.push(s) };
+    expect(await runCli(["tests", "handoff-preview", "--test", testId, "--source-test", sourceTestId, "--version", "2"], { QA_ARMY_ACCESS_TOKEN: "tok" }, io, request)).toBe(0);
+    expect(await runCli(["tests", "handoff-mappings", "--test", testId], { QA_ARMY_ACCESS_TOKEN: "tok" }, io, request)).toBe(0);
+    expect(await runCli(["runs", "get", "--run", runId], { QA_ARMY_ACCESS_TOKEN: "tok" }, io, request)).toBe(0);
+    expect(err).toEqual([]);
+    expect(calls[0]!.url).toBe(`https://api.qa.army/v1/tests/${testId}/handoff-preview`);
+    expect(calls[0]!.method).toBe("POST");
+    expect(JSON.parse(String(calls[0]!.body))).toEqual({ source_test_id: sourceTestId });
+    expect(calls[1]!.url).toBe(`https://api.qa.army/v1/tests/${testId}/handoff-mappings`);
+    expect(JSON.parse(out[2]!).handoff).toMatchObject({ mode: "EXECUTED_SOURCE_PREFIX", cleanupStatus: "CLEANED_UP" });
   });
 });

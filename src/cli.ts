@@ -33,7 +33,7 @@ const supportedCommands = [
   "projects list", "projects create", "projects archive", "projects unarchive", "projects star", "projects unstar", "projects integrations", "projects test-accounts", "projects agent-email", "projects agent-email-prepare",
   "members list", "invitations create",
   "groups list", "groups get", "groups create", "groups update", "groups run", "groups add-test", "groups remove-test",
-  "tests list", "tests get", "tests create", "tests update", "tests archive", "tests delete", "tests run", "tests run --group", "tests run --project", "tests run --integration", "tests run --parallel",
+  "tests list", "tests get", "tests create", "tests update", "tests archive", "tests delete", "tests handoff-preview", "tests handoff-mappings", "tests run", "tests run --group", "tests run --project", "tests run --integration", "tests run --parallel",
   "runs list", "runs create", "runs get", "runs start", "runs watch", "runs wait", "runs cancel", "runs evidence",
   "evidence open", "evidence download",
   "api-keys list", "api-keys create", "api-keys revoke",
@@ -66,7 +66,7 @@ const apiActions: Readonly<Record<string, readonly string[]>> = {
   members: ["list"],
   invitations: ["create"],
   groups: ["list", "get", "create", "update", "run", "add-test", "remove-test"],
-  tests: ["list", "get", "create", "update", "archive", "delete", "run"],
+  tests: ["list", "get", "create", "update", "archive", "delete", "handoff-preview", "handoff-mappings", "run"],
   evidence: ["open", "download"],
   runs: ["list", "create", "get", "start", "watch", "wait", "cancel", "evidence"],
   signals: ["send", "list"],
@@ -642,6 +642,23 @@ async function execute(api: VenkatApi, resource: string, action: string, flags: 
     case "tests.get": onlyFlags(flags, ["--test"]); return api.operation(`/v1/tests/${id(flags, "--test", "tst")}`);
     case "tests.update": onlyFlags(flags, ["--test", "--version", "--input"]); return api.operation(`/v1/tests/${id(flags, "--test", "tst")}`, "PUT", input(), version());
     case "tests.archive": onlyFlags(flags, ["--test", "--version"]); await api.operation(`/v1/tests/${id(flags, "--test", "tst")}`, "DELETE", undefined, version()); return { archived: true };
+    case "tests.handoff-preview": {
+      onlyFlags(flags, ["--test", "--source-test", "--mode", "--version", "--force-replan"]);
+      const testId = id(flags, "--test", "tst");
+      const body: Record<string, unknown> = {};
+      if (flags.has("--source-test")) body.source_test_id = rawId(flags, "--source-test", "tst");
+      if (flags.has("--mode")) {
+        const mode = required(flags, "--mode");
+        if (mode !== "REUSED_EXISTING_STATE" && mode !== "EXECUTED_SOURCE_PREFIX") {
+          throw new Error("--mode must be REUSED_EXISTING_STATE or EXECUTED_SOURCE_PREFIX");
+        }
+        body.mode = mode;
+      }
+      if (flags.has("--force-replan")) body.force_replan = flags.get("--force-replan") !== "false";
+      const expectedVersion = flags.has("--version") ? version() : undefined;
+      return api.operation(`/v1/tests/${testId}/handoff-preview`, "POST", body, expectedVersion);
+    }
+    case "tests.handoff-mappings": onlyFlags(flags, ["--test"]); return api.operation(`/v1/tests/${id(flags, "--test", "tst")}/handoff-mappings`);
     case "tests.delete": {
       onlyFlags(flags, ["--test"]);
       const testId = id(flags, "--test", "tst");
@@ -779,7 +796,7 @@ function helpText(subject: readonly string[]): string {
     workspaces: "Usage: qa-army workspaces <list|create|get|update|archive|unarchive|delete|star|unstar> [options]\n\nRun `qa-army workspaces <action> --help` or `qa-army docs workspaces <action>` for flags.",
     projects: "Usage: qa-army projects <list|create|archive|unarchive|star|unstar|integrations|test-accounts|agent-email|agent-email-prepare> [options]\n\nRun `qa-army projects <action> --help` or `qa-army docs projects <action>` for flags.",
     groups: "Usage: qa-army groups <list|get|create|update|run|add-test|remove-test> [options]\n\nRun `qa-army groups <action> --help` or `qa-army docs groups <action>` for flags.",
-    tests: "Usage: qa-army tests <list|get|create|update|archive|delete|run> [options]\n\nRun `qa-army tests <action> --help` or `qa-army docs tests <action>` for flags.",
+    tests: "Usage: qa-army tests <list|get|create|update|archive|delete|handoff-preview|handoff-mappings|run> [options]\n\nRun `qa-army tests <action> --help` or `qa-army docs tests <action>` for flags.",
     runs: "Usage: qa-army runs <list|create|get|start|watch|wait|cancel|evidence> [options]\n\nRun `qa-army runs <action> --help` or `qa-army docs runs <action>` for flags.",
     evidence: "Usage: qa-army evidence <open|download> --evidence evd_... [--output <new-file>]\n\nRun `qa-army evidence <action> --help` or `qa-army docs evidence <action>` for flags.",
     "api-keys": "Usage: qa-army api-keys <list|create|revoke> [options]",
