@@ -1251,4 +1251,52 @@ describe("concurrent Project and Regression Suite trigger (tests run --project -
     expect(calls[1]!.url).toBe(`https://api.qa.army/v1/tests/${testId}/handoff-mappings`);
     expect(JSON.parse(out[2]!).handoff).toMatchObject({ mode: "EXECUTED_SOURCE_PREFIX", cleanupStatus: "CLEANED_UP" });
   });
+
+  it("manages project bugs, bug settings, and Temporal DraftFixPrWorkflow dispatch with Idempotency-Key", async () => {
+    const projectId = `prj_${"3".repeat(32)}`;
+    const bugId = `bug_${"4".repeat(32)}`;
+    const calls: { url: string; method: string; headers: Headers; body?: string }[] = [];
+    const request = vi.fn<typeof fetch>(async (url, init) => {
+      const target = String(url);
+      calls.push({
+        url: target,
+        method: String(init?.method ?? "GET"),
+        headers: new Headers(init?.headers),
+        ...(typeof init?.body === "string" ? { body: init.body } : {}),
+      });
+      if (target.endsWith("/bugs/QAW-12/fix")) {
+        return new Response(JSON.stringify({
+          fixJobId: `fix_${"9".repeat(32)}`,
+          workflowId: `verified-fix-fix_${"9".repeat(32)}`,
+          status: "WORKFLOW_STARTED",
+        }));
+      }
+      return new Response(JSON.stringify({ ok: true }));
+    });
+    const out: string[] = [];
+    const err: string[] = [];
+    const io = { out: (s: string) => out.push(s), error: (s: string) => err.push(s) };
+    const env = { QA_ARMY_ACCESS_TOKEN: "tok" };
+
+    expect(await runCli(["bugs", "list", "--project", projectId, "--state-group", "TRIAGE"], env, io, request)).toBe(0);
+    expect(await runCli(["bugs", "show", "--project", projectId, "--bug", bugId], env, io, request)).toBe(0);
+    expect(await runCli(["bugs", "triage", "--project", projectId, "--bug", "QAW-12", "--action", "accept", "--severity", "P0"], env, io, request)).toBe(0);
+    expect(await runCli(["bugs", "fix", "--project", projectId, "--bug", "QAW-12", "--request-key", "fix-key-1234", "--target-mode", "DEFAULT_BRANCH"], env, io, request)).toBe(0);
+    expect(await runCli(["bugs", "settings", "--project", projectId, "--continue-on-assertion-failure", "false", "--auto-fix-p0-p1-pr-regressions", "true"], env, io, request)).toBe(0);
+
+    expect(err).toEqual([]);
+    expect(calls[0]!.url).toBe(`https://api.qa.army/v1/projects/${projectId}/bugs?stateGroup=TRIAGE`);
+    expect(calls[1]!.url).toBe(`https://api.qa.army/v1/projects/${projectId}/bugs/${bugId}`);
+    expect(calls[2]!.method).toBe("PATCH");
+    expect(JSON.parse(calls[2]!.body!)).toEqual({ action: "accept", severity: "P0" });
+    expect(calls[3]!.method).toBe("POST");
+    expect(calls[3]!.headers.get("Idempotency-Key")).toBe("fix-key-1234");
+    expect(JSON.parse(calls[3]!.body!)).toEqual({ targetMode: "DEFAULT_BRANCH" });
+    expect(JSON.parse(out[3]!).workflowId).toBe(`verified-fix-fix_${"9".repeat(32)}`);
+    expect(calls[4]!.url).toBe(`https://api.qa.army/v1/projects/${projectId}/settings/bugs`);
+    expect(JSON.parse(calls[4]!.body!)).toEqual({
+      continueOnAssertionFailure: false,
+      autoFixP0P1PrRegressions: true,
+    });
+  });
 });
