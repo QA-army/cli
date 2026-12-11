@@ -25,7 +25,7 @@ const runWorkspace = "/workspace";
 const capabilityRequestBase = "https://github.com/QA-army/cli/issues/new";
 
 const supportedCommands = [
-  "prs approval-links", "prs list", "prs get", "prs cancel", "prs rerun", "prs promote", "prs settings", "prs configure", "prs usage", "prs watch", "prs watch-update",
+  "prs approval-links", "prs list", "prs get", "prs cancel", "prs rerun", "prs promote", "prs amend-intent", "prs settings", "prs configure", "prs usage", "prs watch", "prs watch-update",
   "auth agent-register", "auth agent-claim", "auth status", "auth logout", "status", "logout", "signout",
   "setup", "create test",
   "workspaces list", "workspaces create", "workspaces get", "workspaces update", "workspaces archive", "workspaces unarchive", "workspaces delete", "workspaces star", "workspaces unstar",
@@ -37,7 +37,7 @@ const supportedCommands = [
   "runs list", "runs create", "runs get", "runs start", "runs watch", "runs wait", "runs cancel", "runs evidence",
   "evidence open", "evidence download",
   "api-keys list", "api-keys create", "api-keys revoke",
-  "memories questions", "memories answer", "memories list", "memories create", "memories update", "memories approve", "memories reject", "memories archive", "memories delete", "memories clear", "memories settings", "memories graph", "memories summary", "memories import", "memories history",
+  "memories questions", "memories answer", "memories list", "memories create", "memories update", "memories approve", "memories reject", "memories archive", "memories delete", "memories clear", "memories settings", "memories graph", "memories summary", "memories refresh-summary", "memories code-map", "memories sla", "memories sla-update", "memories ingest-signal", "memories import", "memories history",
   "signals send", "signals list",
   "capabilities", "docs", "request capability",
 ] as const;
@@ -58,9 +58,9 @@ const requestedCommands = [
 ] as const;
 
 const apiActions: Readonly<Record<string, readonly string[]>> = {
-  prs: ["approval-links", "list", "get", "cancel", "rerun", "promote", "settings", "configure", "usage", "watch", "watch-update"],
+  prs: ["approval-links", "list", "get", "cancel", "rerun", "promote", "amend-intent", "settings", "configure", "usage", "watch", "watch-update"],
   builds: ["list", "reserve", "complete"],
-  memories: ["questions", "answer", "list", "create", "update", "approve", "reject", "archive", "delete", "clear", "settings", "graph", "summary", "import", "history"],
+  memories: ["questions", "answer", "list", "create", "update", "approve", "reject", "archive", "delete", "clear", "settings", "graph", "summary", "refresh-summary", "code-map", "sla", "sla-update", "ingest-signal", "import", "history"],
   workspaces: ["list", "create", "get", "update", "archive", "unarchive", "delete", "star", "unstar"],
   projects: ["list", "create", "archive", "unarchive", "star", "unstar", "integrations", "test-accounts", "agent-email", "agent-email-prepare"],
   members: ["list"],
@@ -541,16 +541,34 @@ async function execute(api: VenkatApi, resource: string, action: string, flags: 
     if(action==='usage'){onlyFlags(flags,['--workspace']);return api.operation(`/v1/workspaces/${id(flags,'--workspace','wsp')}/pr-usage`);}
     if(action==='settings'){onlyFlags(flags,['--integration']);return api.operation(`/v1/integrations/${id(flags,'--integration','int')}/dynamic-tests`);}
     if(action==='get'){onlyFlags(flags,['--verification']);return api.operation(`/v1/pr-verifications/${id(flags,'--verification','prv')}`);}
-    onlyFlags(flags,action==='configure'?['--integration','--input','--request-key']:action==='promote'?['--verification','--test','--group','--request-key']:['--verification','--request-key']);
+    onlyFlags(flags,action==='configure'?['--integration','--input','--request-key']:action==='amend-intent'?['--verification','--input','--request-key']:action==='promote'?['--verification','--test','--group','--request-key']:['--verification','--request-key']);
     const key=required(flags,'--request-key');if(!/^[A-Za-z0-9_.:-]{8,128}$/.test(key))throw new Error('--request-key must be 8-128 safe characters');
     if(action==='configure')return api.operation(`/v1/integrations/${id(flags,'--integration','int')}/dynamic-tests`,'PUT',input(),undefined,key);
+    if(action==='amend-intent')return api.operation(`/v1/pr-verifications/${id(flags,'--verification','prv')}/amend-intent`,'POST',input(),undefined,key);
     return api.operation(`/v1/pr-verifications/${id(flags,'--verification','prv')}/${action}`,'POST',action==='promote'?{test_id:id(flags,'--test','tst'),group_id:id(flags,'--group','tgr')}:{},undefined,key);
   }
   if(resource==='memories'){
     const path=`/v1/projects/${id(flags,'--project','prj')}/memory`;
     if(action==='questions'){onlyFlags(flags,['--project','--day']);const day=flags.get('--day');if(day&&!/^\d{4}-\d{2}-\d{2}$/.test(day))throw new Error('--day must use YYYY-MM-DD');return api.operation(path+'/clarifications'+(day?'/'+day:''));}
     if(action==='answer'){onlyFlags(flags,['--project','--input']);return api.operation(path+'/clarifications','POST',input());}
-    if(['list','graph','summary'].includes(action)){onlyFlags(flags,['--project']);return api.operation(path+(action==='list'?'':`/${action}`));}
+    if(action==='list'){
+      onlyFlags(flags,['--project','--layer']);
+      const layerRaw=flags.get('--layer')?.trim().toLowerCase();
+      if(layerRaw!==undefined&&!['business','technical'].includes(layerRaw))throw new Error('--layer must be business or technical');
+      const res=await api.operation(path) as {records?: Array<{intent_layer?:string;kind?:string;category?:string}>;[k:string]:unknown};
+      if(!layerRaw||!Array.isArray(res?.records))return res;
+      const targetLayer=layerRaw==='business'?'BUSINESS_INTENT':'TECHNICAL_INTENT';
+      const filtered=res.records.filter((r)=>{const inferred=r.intent_layer??(['REQUIREMENT','GUIDANCE'].includes(String(r.kind))||['PRODUCT_BEHAVIOR','PROJECT_GUIDANCE'].includes(String(r.category))?'BUSINESS_INTENT':'TECHNICAL_INTENT');return inferred===targetLayer;});
+      return {...res,records:filtered};
+    }
+    if(['graph','summary','code-map','sla'].includes(action)){onlyFlags(flags,['--project']);return api.operation(path+`/${action}`);}
+    if(action==='refresh-summary'){onlyFlags(flags,['--project']);return api.operation(path+'/summary/refresh','POST',{});}
+    if(action==='sla-update'){onlyFlags(flags,['--project','--input']);return api.operation(path+'/sla','PUT',input());}
+    if(action==='ingest-signal'){
+      onlyFlags(flags,['--project','--input','--request-key']);
+      const key=required(flags,'--request-key');if(!/^[A-Za-z0-9_.:-]{8,128}$/.test(key))throw new Error('--request-key must be 8-128 safe characters');
+      return api.operation(path+'/signals','POST',input(),undefined,key);
+    }
     if(action==='clear'){onlyFlags(flags,['--project']);return api.operation(path,'DELETE');}
     if(action==='history'){onlyFlags(flags,['--project']);return api.operation(path+'/history','POST',{});}
     if(['create','import','settings'].includes(action)){onlyFlags(flags,['--project','--input']);return api.operation(path+(action==='create'?'':action==='import'?'/imports':'/settings'),action==='settings'?'PATCH':'POST',input());}
@@ -789,8 +807,8 @@ function helpText(subject: readonly string[]): string {
   }
   const detail: Record<string, string> = {
     builds: "Usage: qa-army builds <list|reserve|complete> [--project prj_...] [--input JSON --request-key KEY] [--build nbd_...]",
-    prs: "Usage: qa-army prs <approval-links|list|get|cancel|rerun|promote|settings|configure|usage|watch|watch-update> --project prj_... | --verification prv_... | --integration int_... | --workspace wsp_... [--input JSON] [--test tst_... --group tgr_...] [--request-key KEY]. approval-links reads QA-observed PR review links and evidence, not approval or merge readiness. The QA.army GitHub App runs dynamic and regression suites on qualifying pull requests and posts the QA.army check; configure/list/get manage dynamic verification, and watch/watch-update manage an existing GitHub deployment watch for regression Groups. Reruns may consume up to three new Runs; planning is included.",
-    memories: "Usage: qa-army memories <questions|answer|list|create|update|approve|reject|archive|clear|settings|graph|summary|import|history> --project prj_... [--input JSON] [--memory mem_... --version N]",
+    prs: "Usage: qa-army prs <approval-links|list|get|cancel|rerun|promote|amend-intent|settings|configure|usage|watch|watch-update> --project prj_... | --verification prv_... | --integration int_... | --workspace wsp_... [--input JSON] [--test tst_... --group tgr_...] [--request-key KEY]. approval-links reads QA-observed PR review links and evidence, not approval or merge readiness. The QA.army GitHub App runs dynamic and regression suites on qualifying pull requests and posts the QA.army check; configure/list/get manage dynamic verification, amend-intent signs a Workspace owner Intent Amendment for a POLICY_BLOCKED verification, and watch/watch-update manage an existing GitHub deployment watch for regression Groups. Reruns may consume up to three new Runs; planning is included.",
+    memories: "Usage: qa-army memories <questions|answer|list|create|update|approve|reject|archive|clear|settings|graph|summary|refresh-summary|code-map|sla|sla-update|ingest-signal|import|history> --project prj_... [--layer business|technical] [--input JSON] [--memory mem_... --version N] [--request-key KEY]",
     auth: "Usage: qa-army auth <agent-register|agent-claim|status|logout> [options]. agent-register --email E opens the claim link here; add --print-link to print it for relay instead (remote, CI or sandboxed agents), then run agent-claim and enter the relayed code on stdin. agent-claim --new-link true issues a fresh link while the registration is still valid.",
     setup: 'Usage: qa-army setup --app-url <url> --project-name <name> --input <SaveTestRequest-JSON> [--workspace wsp_...]',
     workspaces: "Usage: qa-army workspaces <list|create|get|update|archive|unarchive|delete|star|unstar> [options]\n\nRun `qa-army workspaces <action> --help` or `qa-army docs workspaces <action>` for flags.",
@@ -827,6 +845,18 @@ const subcommandDocs: Readonly<Record<string, SubcommandDoc>> = {
     summary: "Get a PR verification receipt including verification.check_run_id and verification.a2ui (protocol, catalog_id, badge, verdict, check_url, suites, surfaces, markdown).",
     flags: ["--verification prv_...  PR Verification ID (required)"],
     examples: ["qa-army prs get --verification prv_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --json"],
+  },
+  "prs amend-intent": {
+    usage: "qa-army prs amend-intent --verification prv_... --request-key KEY --input JSON",
+    summary: "Sign an immutable Workspace owner Intent Amendment to unblock a POLICY_BLOCKED PR verification.",
+    flags: [
+      "--verification prv_...  PR Verification ID (required)",
+      "--request-key KEY       Idempotency key, 8-128 safe chars (required)",
+      "--input JSON            Amendment payload: {head_sha, decision, rationale, ...} (required)",
+    ],
+    examples: [
+      'qa-army prs amend-intent --verification prv_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --request-key amend-001 --input \'{"head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","decision":"AMEND_INTENT","rationale":"Confirmed checkout flow amendment."}\'',
+    ],
   },
   "workspaces list": {
     usage: "qa-army workspaces list [--include-archived true|false]",
