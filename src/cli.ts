@@ -39,6 +39,7 @@ const supportedCommands = [
   "api-keys list", "api-keys create", "api-keys revoke",
   "memories questions", "memories answer", "memories list", "memories create", "memories update", "memories approve", "memories reject", "memories archive", "memories delete", "memories clear", "memories settings", "memories graph", "memories summary", "memories import", "memories history",
   "signals send", "signals list",
+  "bugs list", "bugs show", "bugs triage", "bugs fix", "bugs settings",
   "capabilities", "docs", "request capability",
 ] as const;
 
@@ -70,6 +71,7 @@ const apiActions: Readonly<Record<string, readonly string[]>> = {
   evidence: ["open", "download"],
   runs: ["list", "create", "get", "start", "watch", "wait", "cancel", "evidence"],
   signals: ["send", "list"],
+  bugs: ["list", "show", "triage", "fix", "settings"],
 };
 
 export interface CliIo {
@@ -584,6 +586,72 @@ async function execute(api: VenkatApi, resource: string, action: string, flags: 
       );
     }
     case "signals.list": onlyFlags(flags, ["--project"]); return api.operation(`/v1/projects/${id(flags, "--project", "prj")}/signals`);
+    case "bugs.list": {
+      onlyFlags(flags, ["--project", "--state-group", "--category", "--severity"]);
+      const qs = new URLSearchParams();
+      if (flags.has("--state-group")) qs.set("stateGroup", required(flags, "--state-group"));
+      if (flags.has("--category")) qs.set("category", required(flags, "--category"));
+      if (flags.has("--severity")) qs.set("severity", required(flags, "--severity"));
+      const suffix = qs.toString() ? `?${qs.toString()}` : "";
+      return api.operation(`/v1/projects/${id(flags, "--project", "prj")}/bugs${suffix}`);
+    }
+    case "bugs.show": {
+      onlyFlags(flags, ["--project", "--bug"]);
+      return api.operation(`/v1/projects/${id(flags, "--project", "prj")}/bugs/${encodeURIComponent(bugRef(flags))}`);
+    }
+    case "bugs.triage": {
+      onlyFlags(flags, ["--project", "--bug", "--action", "--severity", "--snoozed-until", "--duplicate-of"]);
+      const triageAction = required(flags, "--action");
+      if (!["accept", "ignore", "snooze", "mark_duplicate", "resolve", "reopen"].includes(triageAction)) {
+        throw new Error("--action must be accept, ignore, snooze, mark_duplicate, resolve, or reopen");
+      }
+      const severity = flags.get("--severity");
+      if (severity !== undefined && !["P0", "P1", "P2", "P3"].includes(severity)) {
+        throw new Error("--severity must be P0, P1, P2, or P3");
+      }
+      return api.operation(
+        `/v1/projects/${id(flags, "--project", "prj")}/bugs/${encodeURIComponent(bugRef(flags))}`,
+        "PATCH",
+        {
+          action: triageAction,
+          ...(severity ? { severity } : {}),
+          ...(flags.has("--snoozed-until") ? { snoozedUntil: required(flags, "--snoozed-until") } : {}),
+          ...(flags.has("--duplicate-of") ? { duplicateOfBugId: rawId(flags, "--duplicate-of", "bug") } : {}),
+        },
+      );
+    }
+    case "bugs.fix": {
+      onlyFlags(flags, ["--project", "--bug", "--request-key", "--target-mode"]);
+      const key = required(flags, "--request-key");
+      if (!/^[A-Za-z0-9_.:-]{8,128}$/.test(key)) throw new Error("--request-key must be 8-128 safe characters");
+      const targetMode = flags.get("--target-mode");
+      if (targetMode !== undefined && targetMode !== "PR_HEAD" && targetMode !== "DEFAULT_BRANCH") {
+        throw new Error("--target-mode must be PR_HEAD or DEFAULT_BRANCH");
+      }
+      return api.operation(
+        `/v1/projects/${id(flags, "--project", "prj")}/bugs/${encodeURIComponent(bugRef(flags))}/fix`,
+        "POST",
+        targetMode ? { targetMode } : {},
+        undefined,
+        key,
+      );
+    }
+    case "bugs.settings": {
+      onlyFlags(flags, ["--project", "--continue-on-assertion-failure", "--auto-fix-p0-p1-pr-regressions"]);
+      const cont = optionalBooleanFlag(flags, "--continue-on-assertion-failure");
+      const autoFix = optionalBooleanFlag(flags, "--auto-fix-p0-p1-pr-regressions");
+      if (cont === undefined || autoFix === undefined) {
+        throw new Error("Both --continue-on-assertion-failure and --auto-fix-p0-p1-pr-regressions (true|false) are required");
+      }
+      return api.operation(
+        `/v1/projects/${id(flags, "--project", "prj")}/settings/bugs`,
+        "PATCH",
+        {
+          continueOnAssertionFailure: cont === "true",
+          autoFixP0P1PrRegressions: autoFix === "true",
+        },
+      );
+    }
     case "workspaces.list": onlyFlags(flags, ["--include-archived"]); {
       const inc = optionalBooleanFlag(flags, "--include-archived");
       return api.operation(inc === undefined ? "/v1/workspaces" : `/v1/workspaces?include_archived=${inc}`);
@@ -789,6 +857,7 @@ function helpText(subject: readonly string[]): string {
   }
   const detail: Record<string, string> = {
     builds: "Usage: qa-army builds <list|reserve|complete> [--project prj_...] [--input JSON --request-key KEY] [--build nbd_...]",
+    bugs: "Usage: qa-army bugs <list|show|triage|fix|settings> --project prj_... [--bug bug_...|KEY] [--action accept|ignore|snooze|mark_duplicate|resolve|reopen] [--request-key KEY]",
     prs: "Usage: qa-army prs <approval-links|list|get|cancel|rerun|promote|settings|configure|usage|watch|watch-update> --project prj_... | --verification prv_... | --integration int_... | --workspace wsp_... [--input JSON] [--test tst_... --group tgr_...] [--request-key KEY]. approval-links reads QA-observed PR review links and evidence, not approval or merge readiness. The QA.army GitHub App runs dynamic and regression suites on qualifying pull requests and posts the QA.army check; configure/list/get manage dynamic verification, and watch/watch-update manage an existing GitHub deployment watch for regression Groups. Reruns may consume up to three new Runs; planning is included.",
     memories: "Usage: qa-army memories <questions|answer|list|create|update|approve|reject|archive|clear|settings|graph|summary|import|history> --project prj_... [--input JSON] [--memory mem_... --version N]",
     auth: "Usage: qa-army auth <agent-register|agent-claim|status|logout> [options]. agent-register --email E opens the claim link here; add --print-link to print it for relay instead (remote, CI or sandboxed agents), then run agent-claim and enter the relayed code on stdin. agent-claim --new-link true issues a fresh link while the registration is still valid.",
@@ -1040,16 +1109,24 @@ function required(flags: ReadonlyMap<string, string>, name: string) {
   return value;
 }
 
-function rawId(flags: ReadonlyMap<string, string>, name: string, prefix: "wsp" | "prj" | "tgr" | "tst" | "run" | "key" | "mem" | "nbd" | "prv" | "int" | "evd" | "per") {
+function rawId(flags: ReadonlyMap<string, string>, name: string, prefix: "wsp" | "prj" | "tgr" | "tst" | "run" | "key" | "mem" | "nbd" | "prv" | "int" | "evd" | "per" | "bug") {
   return validateId(required(flags, name), prefix, name);
 }
 
-function id(flags: ReadonlyMap<string, string>, name: string, prefix: "wsp" | "prj" | "tgr" | "tst" | "run" | "key" | "mem" | "nbd" | "prv" | "int" | "evd" | "per") {
+function id(flags: ReadonlyMap<string, string>, name: string, prefix: "wsp" | "prj" | "tgr" | "tst" | "run" | "key" | "mem" | "nbd" | "prv" | "int" | "evd" | "per" | "bug") {
   return encodeURIComponent(rawId(flags, name, prefix));
 }
 
-function validateId(value: string, prefix: "wsp" | "prj" | "tgr" | "tst" | "run" | "key" | "mem" | "nbd" | "prv" | "int" | "evd" | "per", label: string) {
+function validateId(value: string, prefix: "wsp" | "prj" | "tgr" | "tst" | "run" | "key" | "mem" | "nbd" | "prv" | "int" | "evd" | "per" | "bug", label: string) {
   if (!new RegExp(`^${prefix}_[a-f0-9]{32}$`).test(value)) throw new Error(`${label} is invalid`);
+  return value;
+}
+
+function bugRef(flags: ReadonlyMap<string, string>): string {
+  const value = required(flags, "--bug");
+  if (!/^(?:bug_[a-f0-9]{32}|[A-Z0-9]{2,8}-[1-9][0-9]*)$/.test(value)) {
+    throw new Error("--bug must be a bug_<hex32> ID or project bug key (e.g. QAW-12)");
+  }
   return value;
 }
 

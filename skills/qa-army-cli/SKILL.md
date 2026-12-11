@@ -177,3 +177,17 @@ that consumption. Missing immutable version proof blocks start. Inspect partial
 receipts and reconcile known Run IDs before retrying with the same
 selection/key; do not silently resnapshot or retry uncertain mutations. A
 dispatch receipt is never a pass.
+
+## Project Bugs & Verified Fix Workflows
+
+Every completed Run ingests deduplicated bugs (functional failures, INP/blocking latency regressions, retained heap/DOM memory growth, HTTP 5xx, and uncaught exceptions) per Project:
+
+```bash
+qa-army bugs list --project prj_... [--state-group TRIAGE] [--category LATENCY_CPU] --json
+qa-army bugs show --project prj_... --bug QAW-12 --json
+qa-army bugs triage --project prj_... --bug QAW-12 --action accept --json
+qa-army bugs fix --project prj_... --bug QAW-12 --request-key fix-qaw-12-001 --target-mode PR_HEAD --json
+qa-army bugs settings --project prj_... --continue-on-assertion-failure false --auto-fix-p0-p1-pr-regressions false --json
+```
+
+`bugs fix` starts a Temporal `DraftFixPrWorkflow` (`workflowId`) and returns immediately; wait on the returned fix job/draft PR before reporting completion.
