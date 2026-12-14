@@ -1329,6 +1329,13 @@ describe("concurrent Project and Regression Suite trigger (tests run --project -
 
     // Secret flags in argv must fail closed before network calls.
     expect(await runCli(["builds", "sources-connect", "--project", projectId, "--provider", "apple_testflight", "--p8", secretP8], env, io, request)).toBe(1);
+    for (const forbiddenField of ["p8", "apiKey", "privateKey", "binaryDownloadUri"]) {
+      expect(await runCli([
+        "builds", "import", "--project", projectId,
+        "--request-key", "import-bad-field-1",
+        "--input", JSON.stringify({ source: "apple_testflight", [forbiddenField]: "must-fail-closed" }),
+      ], env, io, request)).toBe(1);
+    }
     expect(request).not.toHaveBeenCalled();
 
     expect(await runCli(["builds", "sources", "--project", projectId, "--json"], env, io, request)).toBe(0);

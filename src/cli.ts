@@ -618,7 +618,21 @@ async function execute(
       if (rawBody.platform !== undefined && !["ios", "android", "desktop"].includes(String(rawBody.platform))) {
         throw new Error("--platform must be ios, android, or desktop");
       }
-      for (const forbidden of ["api_key", "secret", "private_key", "token", "binary_download_uri", "download_url", "signed_url"]) {
+      for (const forbidden of [
+        "api_key",
+        "apiKey",
+        "secret",
+        "p8",
+        "private_key",
+        "privateKey",
+        "token",
+        "binary_download_uri",
+        "binaryDownloadUri",
+        "download_url",
+        "downloadUrl",
+        "signed_url",
+        "signedUrl",
+      ]) {
         if (forbidden in rawBody) throw new Error(`Field "${forbidden}" must never be passed to builds import`);
       }
       return api.operation(`/v1/projects/${id(flags, "--project", "prj")}/builds/import`, "POST", rawBody, undefined, key);
