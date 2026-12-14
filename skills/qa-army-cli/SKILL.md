@@ -84,8 +84,8 @@ live Test Run URL when present.
 QA.army runs dynamic tests and regression tests on qualifying pull requests with a matching Vercel preview when the GitHub App
 and Project integration are connected and both suites are configured. The App posts a `QA.army`
 check (not a CLI GitHub Action). Both suites must pass with complete Runs,
-finalized evidence, and cleanup. Free is $0 with 10 tests total and 100 Runs
-total, no card and no renewal; for more capacity, Upgrade or Get started.
+finalized evidence, and cleanup. Free is $0 with 10 saved Tests and 100 Cloud Runs
+per month (renews monthly, 30-day retention, 2 managed concurrent, uncapped BYOK), no card required; for more capacity, Upgrade or Get started.
 
 ### Set up
 
@@ -203,3 +203,14 @@ qa-army bugs settings --project prj_... --continue-on-assertion-failure false --
 ```
 
 `bugs fix` starts a Temporal `DraftFixPrWorkflow` (`workflowId`) and returns immediately; wait on the returned fix job/draft PR before reporting completion.
+
+## Cloud plan limits
+
+| Plan | Price | Included Cloud Runs | Saved Tests | Managed Concurrent | BYOK Concurrent | Evidence Retention |
+| --- | --- | --- | --- | --- | --- | --- |
+| Free | $0 (no card) | 100/month (renews monthly) | 10 | 2 | Uncapped | 30 days |
+| Hobby | $39/month ($390/year) | 150/month | Unlimited | 2 | Uncapped | 90 days |
+| Startup | $149/month ($1,490/year) | 750/month | Unlimited | 5 | Uncapped | 180 days |
+| Boost | $499/month ($4,990/year) | 3,000/month | Unlimited | 15 | Uncapped | 365 days |
+
+Authoring and editing saved Tests do not consume Runs. Never exhaust the remaining Free or monthly allowance automatically without an explicit Run request.

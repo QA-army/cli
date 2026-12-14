@@ -14,6 +14,7 @@ explains the intended mapping.
 | Test Groups | `list`, `get`, `create`, `update`, `add-test`, `remove-test`, `run` (explicit selection, 0.2.10+) |
 | Tests | `list`, `get`, `create`, `update`, `archive`, `delete`, `run` (`--test`, `--group`, `--project`, `--integration`, `--parallel`) |
 | Runs | `list`, `create`, `get`, `start`, `watch`, `wait`, `cancel`, `evidence` (0.2.10+) |
+| Signals & Bugs | `signals send`, `signals list`, `bugs list`, `bugs show`, `bugs triage`, `bugs fix`, `bugs settings` (0.2.14+) |
 | Account | `api-keys list`, `api-keys create`, `api-keys revoke` |
 
 `tests run` queues one durable saved Test in QA.army cloud. `--wait` returns the
@@ -67,8 +68,9 @@ applicable tests is not a pass. Proven on QA-army/landing-marketing PRs #37 and
    `repository_id`, `test_group_ids`, and `enabled`.
 4. Confirm sandbox safety before enabling. Planning is included; completed
    generated Tests and regression Runs consume the shared Workspace Run
-   allowance. Free is $0 with 10 tests total and 100 Runs total, no card and no
-   renewal. For more capacity, Upgrade or Get started.
+   allowance. Free is $0 with 10 saved Tests and 100 Cloud Runs per month
+   (renews monthly, 30-day retention, 2 managed concurrent, uncapped BYOK), no
+   card required. For more capacity, Upgrade or Get started.
 
 Configuration, usage, cancel, promote, `projects integrations`, and
 deployment-watch (`prs watch`, `prs watch-update`) accept a supported user
