@@ -5,7 +5,9 @@
 ## Start
 
 ```sh
-npm install -g https://github.com/QA-army/cli/releases/download/v0.2.12/qa-army-0.2.12.tgz
+npm install -g qa-army@0.2.14
+# or install directly from the GitHub Release archive:
+# npm install -g https://github.com/QA-army/cli/releases/download/v0.2.14/qa-army-0.2.14.tgz
 qa-army auth agent-register --email you@example.com
 qa-army status --json
 qa-army capabilities
@@ -25,10 +27,12 @@ qa-army setup --app-url https://example.com --project-name Example --input "$(ca
 
 | Target | Surface | Role of `qa-army` CLI | Status |
 | --- | --- | --- | --- |
-| **Rung 1–3 — QA.army Cloud** | `https://api.qa.army` ([www.qa.army](https://www.qa.army/pricing)) | Default target today. `$0` Free plan includes **10 saved Tests + 100 one-time Runs** (no card); paid tiers (`$39/mo` Starter, `$149/mo` Pro, `$499/mo` Dedicated) add shared monthly Run pools, PR gates, and human-reviewed draft fix PRs (rollout). | **Available** |
-| **Rung 0 — Self-Hosted MIT** | [`QA-army/qa.army`](https://github.com/QA-army/qa.army) (`localhost`) | Same canonical OpenAPI Test/Run/Receipt contract against a local MIT `qa.army` server (`Temporal` + `PGlite`/Postgres + `e2e`/`Midscene` + `odr`), without sending cloud WorkOS credentials off canonical HTTPS origins. | **Planned (`v0.1` bootstrap)** |
-| **Standalone `$0` Device Routing** | [`QA-army/open-device-router`](https://github.com/QA-army/open-device-router) (`odr`) | Direct `$0` iOS Simulator, Android emulator, and free-tier device-cloud sessions (`odr.receipt/v1`). `qa-army` manages Tests and Runs; `odr` routes raw device sessions. | **Available (`odr` repo)** |
+| **Rung 1–3 — QA.army Cloud** | `https://api.qa.army` ([www.qa.army](https://www.qa.army/pricing)) | Default target today. `$0` Free plan includes **10 saved Tests + 100 Cloud Runs / month** (renews monthly, `2` managed concurrent, `30d` retention, no card); paid tiers (`$39/mo` Hobby: `150` Runs/mo, `2` managed concurrent, `90d`; `$149/mo` Startup: `750` Runs/mo, `5` managed concurrent, `180d`; `$499/mo` Boost: `3,000` Runs/mo, `15` managed concurrent, `365d`; **BYOK concurrency uncapped across all plans**) add monthly Run pools, PR gates, and human-reviewed Verified Fix Draft PRs. | **Available** |
+| **Rung 0 — Self-Hosted (`AGPL-3.0-only`)** | [`QA-army/qa.army`](https://github.com/QA-army/qa.army) (`localhost`) | Same canonical OpenAPI Test/Run/Receipt contract against a local `AGPL-3.0-only` `qa.army` server (`MIT` subpackages per `NOTICE`; `Temporal` + `PGlite`/Postgres + `e2e`/`Midscene` + `odr`), without sending cloud WorkOS credentials off canonical HTTPS origins. | **Planned (`v0.1` bootstrap)** |
+| **Standalone `$0` Device Routing** | [`QA-army/open-device-router`](https://github.com/QA-army/open-device-router) (`odr`) | Direct `$0` `MIT` iOS Simulator, Android emulator, and free-tier device-cloud sessions (`odr.receipt/v1`). `qa-army` manages Tests and Runs; `odr` routes raw device sessions. | **Available (`odr` repo)** |
 | **Rung 4 — Sovereign Edge** | [Perirun (`perirun.com`)](https://perirun.com) | Sealed private-VPC or on-prem verification perimeter speaking the canonical QA.army API (`0` bytes leave the boundary). | **Talk to us** |
+
+Community & support: [QA.army Discord](https://discord.gg/8RVerm2eF).
 
 ## Develop
 
@@ -120,9 +124,36 @@ There is no `qa-army pr run-dynamic` or `qa-army ci` command (`REQUEST_CAPABILIT
 
 ```sh
 qa-army tests run --test tst_... --wait --json
+# Concurrent Project or Regression Suite runs across Test Groups (v0.2.14+):
+qa-army tests run --project prj_... --parallel 5 --wait --json
+qa-army tests run --project prj_... --integration int_... --parallel 5 --wait --json
 ```
 
-Inject `QA_ARMY_API_KEY` or a governed access token through your secret mechanism; never put credentials in process arguments. The Free plan is $0 with 10 tests total and 100 Runs total, no card and no renewal. For more capacity, Upgrade or Get started.
+### Step handoffs, System of Record memory, and Project bugs (`v0.2.14+`)
+
+```sh
+# 1-hop verified step handoffs (0 Runs charged)
+qa-army tests handoff-preview --test tst_... [--source-test tst_...] --json
+qa-army tests handoff-mappings --test tst_... --json
+
+# System of Record memory & PR intent amendments
+qa-army memories list --project prj_... --layer business --json
+qa-army memories code-map --project prj_... --json
+qa-army memories sla --project prj_... --json
+qa-army memories sla-update --project prj_... --input '{"target_screen_coverage_pct":80,"target_transition_coverage_pct":80,"freshness_window_hours":168,"block_pr_on_sla_breach":false}'
+qa-army memories refresh-summary --project prj_... --json
+qa-army memories ingest-signal --project prj_... --request-key sig-001 --input '{"source_provider":"POSTHOG","external_id":"drop-1","title":"Checkout drop","content":"Users abandon step 2","detected_drift":true}'
+qa-army prs amend-intent --verification prv_... --request-key amend-001 --input '{"head_sha":"<40-hex-sha>","decision":"AMEND_INTENT","rationale":"Approved checkout intent change."}'
+
+# Project bug tracking & Verified Fix Draft PRs
+qa-army bugs list --project prj_... [--state-group TRIAGE] [--category LATENCY_CPU] --json
+qa-army bugs show --project prj_... --bug QAW-12 --json
+qa-army bugs triage --project prj_... --bug QAW-12 --action accept --json
+qa-army bugs fix --project prj_... --bug QAW-12 --request-key fix-qaw-12-001 --target-mode PR_HEAD --json
+qa-army bugs settings --project prj_... --continue-on-assertion-failure false --auto-fix-p0-p1-pr-regressions false --json
+```
+
+Inject `QA_ARMY_API_KEY` or a governed access token through your secret mechanism; never put credentials in process arguments. The Free plan is $0 with 10 saved Tests and 100 Cloud Runs / month (renews monthly, 30-day retention, 2 managed concurrent, uncapped BYOK), no credit card required. For more capacity, Upgrade or Get started.
 
 ## ACT outcomes
 
