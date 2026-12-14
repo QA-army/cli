@@ -11,7 +11,7 @@ keeps recognized gaps visible as `[request capability]`.
 | Test Groups | List/get/create/update, many-to-many membership (`add-test`/`remove-test`), explicit versioned selection run | Delete |
 | Runs | List/create/get/start/watch/wait/cancel, finalized evidence metadata | Cross-Project aggregate queries |
 | Context | — | Memories |
-| Mobile | Mobile Projects and immutable build list/reserve/complete | Native artifact selection and execution |
+| Mobile & Desktop | Mobile/Desktop Projects (`desktop-macos-arm64`, `desktop-linux-1440x900`, iOS, Android), immutable build `list`/`reserve`/`complete`, and Firebase App Distribution / Apple TestFlight `sources`/`releases`/`import` | Interactive local binary selection shortcuts |
 | Automation | Durable cloud Run primitives; live per-PR dynamic + regression via GitHub App; CLI `prs configure` / `prs list` / `prs get` / `prs watch` / `prs watch-update` | `ci`, `pr run-dynamic` (App-owned execution, not a CLI workflow command) |
 
 Run `qa-army capabilities --json` for the exact versioned inventory. A missing

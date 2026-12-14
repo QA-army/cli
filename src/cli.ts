@@ -29,7 +29,7 @@ const supportedCommands = [
   "auth agent-register", "auth agent-claim", "auth status", "auth logout", "status", "logout", "signout",
   "setup", "create test",
   "workspaces list", "workspaces create", "workspaces get", "workspaces update", "workspaces archive", "workspaces unarchive", "workspaces delete", "workspaces star", "workspaces unstar",
-  "builds list", "builds reserve", "builds complete",
+  "builds list", "builds reserve", "builds complete", "builds import", "builds sources", "builds sources-connect", "builds sources-disconnect", "builds releases",
   "projects list", "projects create", "projects archive", "projects unarchive", "projects star", "projects unstar", "projects integrations", "projects test-accounts", "projects agent-email", "projects agent-email-prepare",
   "members list", "invitations create",
   "groups list", "groups get", "groups create", "groups update", "groups run", "groups add-test", "groups remove-test",
@@ -60,7 +60,7 @@ const requestedCommands = [
 
 const apiActions: Readonly<Record<string, readonly string[]>> = {
   prs: ["approval-links", "list", "get", "cancel", "rerun", "promote", "amend-intent", "settings", "configure", "usage", "watch", "watch-update"],
-  builds: ["list", "reserve", "complete"],
+  builds: ["list", "reserve", "complete", "import", "sources", "sources-connect", "sources-disconnect", "releases"],
   memories: ["questions", "answer", "list", "create", "update", "approve", "reject", "archive", "delete", "clear", "settings", "graph", "summary", "refresh-summary", "code-map", "sla", "sla-update", "ingest-signal", "import", "history"],
   workspaces: ["list", "create", "get", "update", "archive", "unarchive", "delete", "star", "unstar"],
   projects: ["list", "create", "archive", "unarchive", "star", "unstar", "integrations", "test-accounts", "agent-email", "agent-email-prepare"],
@@ -95,6 +95,9 @@ export async function runCli(
   try {
     if (args.includes("--api-key")) {
       throw new Error("API keys must not be provided in process arguments; use WorkOS agent registration or secret injection");
+    }
+    if (args.some((arg) => ["--secret", "--p8", "--private-key", "--service-account", "--token"].includes(arg))) {
+      throw new Error("Build-source credentials must not be provided in process arguments; use --secret-env");
     }
     if (args.length === 1 && ["-V", "--version"].includes(args[0]!)) {
       io.out(QA_ARMY_CLI_VERSION);
@@ -273,7 +276,7 @@ export async function runCli(
       return 0;
     }
     const options = readFlags(flags);
-    const result = await execute(api, resource, action, options);
+    const result = await execute(api, resource, action, options, environment);
     io.out(JSON.stringify(result, null, 2));
     return resource === "groups" && action === "run" && (result as {status?:string}).status === "INCOMPLETE" ? 1 : 0;
   } catch (error) {
@@ -532,7 +535,13 @@ async function executeTestRun(api: VenkatApi, args: readonly string[], io: CliIo
   return terminal.status === "PASSED" ? 0 : 1;
 }
 
-async function execute(api: VenkatApi, resource: string, action: string, flags: ReadonlyMap<string, string>) {
+async function execute(
+  api: VenkatApi,
+  resource: string,
+  action: string,
+  flags: ReadonlyMap<string, string>,
+  environment: Readonly<Record<string, string | undefined>> = {},
+) {
   const input = () => jsonObject(required(flags, "--input"));
   const version = () => positiveInteger(required(flags, "--version"), "--version");
   if(resource==='prs'){
@@ -587,6 +596,100 @@ async function execute(api: VenkatApi, resource: string, action: string, flags: 
       return api.operation(`/v1/projects/${id(flags, "--project", "prj")}/builds`, "POST", input(), undefined, key);
     }
     case "builds.complete": onlyFlags(flags, ["--build"]); return api.operation(`/v1/builds/${id(flags, "--build", "nbd")}/complete`, "POST", {});
+    case "builds.import": {
+      onlyFlags(flags, ["--project", "--request-key", "--input", "--source", "--app-id", "--project-number", "--build-id", "--display-version", "--build-version", "--platform"]);
+      const key = required(flags, "--request-key");
+      if (!/^[A-Za-z0-9_.:-]{8,128}$/.test(key)) throw new Error("--request-key must be 8-128 safe characters");
+      const rawBody = flags.has("--input")
+        ? input()
+        : {
+            source: required(flags, "--source"),
+            ...(flags.has("--app-id") ? { app_id: required(flags, "--app-id") } : {}),
+            ...(flags.has("--project-number") ? { project_number: required(flags, "--project-number") } : {}),
+            ...(flags.has("--build-id") ? { build_id: required(flags, "--build-id") } : {}),
+            ...(flags.has("--display-version") ? { display_version: required(flags, "--display-version") } : {}),
+            ...(flags.has("--build-version") ? { build_version: required(flags, "--build-version") } : {}),
+            ...(flags.has("--platform") ? { platform: required(flags, "--platform") } : {}),
+          };
+      const source = rawBody.source;
+      if (source !== "firebase_app_distribution" && source !== "apple_testflight") {
+        throw new Error("--source must be firebase_app_distribution or apple_testflight");
+      }
+      if (rawBody.platform !== undefined && !["ios", "android", "desktop"].includes(String(rawBody.platform))) {
+        throw new Error("--platform must be ios, android, or desktop");
+      }
+      for (const forbidden of [
+        "api_key",
+        "apiKey",
+        "secret",
+        "p8",
+        "private_key",
+        "privateKey",
+        "token",
+        "binary_download_uri",
+        "binaryDownloadUri",
+        "download_url",
+        "downloadUrl",
+        "signed_url",
+        "signedUrl",
+      ]) {
+        if (forbidden in rawBody) throw new Error(`Field "${forbidden}" must never be passed to builds import`);
+      }
+      return api.operation(`/v1/projects/${id(flags, "--project", "prj")}/builds/import`, "POST", rawBody, undefined, key);
+    }
+    case "builds.sources": {
+      onlyFlags(flags, ["--project"]);
+      return api.operation(`/v1/projects/${id(flags, "--project", "prj")}/builds/sources`);
+    }
+    case "builds.sources-connect": {
+      onlyFlags(flags, ["--project", "--provider", "--label", "--key-id", "--issuer-id", "--app-id", "--fad-app-id", "--project-number", "--bundle-id", "--secret-env"]);
+      const providerId = required(flags, "--provider");
+      if (providerId !== "firebase_app_distribution" && providerId !== "apple_testflight") {
+        throw new Error("--provider must be firebase_app_distribution or apple_testflight");
+      }
+      const secretEnvName = flags.get("--secret-env") ?? "QA_ARMY_BUILD_SOURCE_SECRET";
+      if (!/^[A-Z_][A-Z0-9_]{1,127}$/.test(secretEnvName)) {
+        throw new Error("--secret-env must name an uppercase environment variable (e.g. QA_ARMY_BUILD_SOURCE_SECRET)");
+      }
+      const secretValue = environment[secretEnvName]?.trim();
+      if (!secretValue || secretValue.length < 6 || secretValue.length > 16384) {
+        throw new Error(`Environment variable ${secretEnvName} must hold the build-source credential (6-16384 chars); never pass secrets in CLI flags`);
+      }
+      const body: Record<string, unknown> = {
+        provider_id: providerId,
+        api_key: secretValue,
+        ...(flags.has("--label") ? { label: required(flags, "--label") } : {}),
+        ...(flags.has("--key-id") ? { key_id: required(flags, "--key-id") } : {}),
+        ...(flags.has("--issuer-id") ? { issuer_id: required(flags, "--issuer-id") } : {}),
+        ...(flags.has("--app-id") ? { app_id: required(flags, "--app-id") } : {}),
+        ...(flags.has("--fad-app-id") ? { fad_app_id: required(flags, "--fad-app-id") } : {}),
+        ...(flags.has("--project-number") ? { project_number: required(flags, "--project-number") } : {}),
+        ...(flags.has("--bundle-id") ? { bundle_id: required(flags, "--bundle-id") } : {}),
+      };
+      return api.operation(`/v1/projects/${id(flags, "--project", "prj")}/builds/sources`, "POST", body);
+    }
+    case "builds.sources-disconnect": {
+      onlyFlags(flags, ["--project", "--provider"]);
+      const providerId = required(flags, "--provider");
+      if (providerId !== "firebase_app_distribution" && providerId !== "apple_testflight") {
+        throw new Error("--provider must be firebase_app_distribution or apple_testflight");
+      }
+      return api.operation(`/v1/projects/${id(flags, "--project", "prj")}/builds/sources/${encodeURIComponent(providerId)}`, "DELETE");
+    }
+    case "builds.releases": {
+      onlyFlags(flags, ["--project", "--provider", "--app-id", "--project-number", "--version", "--limit"]);
+      const providerId = required(flags, "--provider");
+      if (providerId !== "firebase_app_distribution" && providerId !== "apple_testflight") {
+        throw new Error("--provider must be firebase_app_distribution or apple_testflight");
+      }
+      const qs = new URLSearchParams();
+      if (flags.has("--app-id")) qs.set("app_id", required(flags, "--app-id"));
+      if (flags.has("--project-number")) qs.set("project_number", required(flags, "--project-number"));
+      if (flags.has("--version")) qs.set("version", required(flags, "--version"));
+      if (flags.has("--limit")) qs.set("limit", String(positiveInteger(required(flags, "--limit"), "--limit", 100)));
+      const suffix = qs.toString() ? `?${qs.toString()}` : "";
+      return api.operation(`/v1/projects/${id(flags, "--project", "prj")}/builds/sources/${encodeURIComponent(providerId)}/releases${suffix}`);
+    }
     case "signals.send": {
       onlyFlags(flags, ["--project", "--message", "--persona", "--source", "--request-key"]);
       const key = flags.get("--request-key");
@@ -874,7 +977,7 @@ function helpText(subject: readonly string[]): string {
     return lines.join("\n");
   }
   const detail: Record<string, string> = {
-    builds: "Usage: qa-army builds <list|reserve|complete> [--project prj_...] [--input JSON --request-key KEY] [--build nbd_...]",
+    builds: "Usage: qa-army builds <list|reserve|complete|import|sources|sources-connect|sources-disconnect|releases> --project prj_... [--provider firebase_app_distribution|apple_testflight] [--secret-env ENV] [--input JSON --request-key KEY] [--build nbd_...]",
     bugs: "Usage: qa-army bugs <list|show|triage|fix|settings> --project prj_... [--bug bug_...|KEY] [--action accept|ignore|snooze|mark_duplicate|resolve|reopen] [--request-key KEY]",
     prs: "Usage: qa-army prs <approval-links|list|get|cancel|rerun|promote|amend-intent|settings|configure|usage|watch|watch-update> --project prj_... | --verification prv_... | --integration int_... | --workspace wsp_... [--input JSON] [--test tst_... --group tgr_...] [--request-key KEY]. approval-links reads QA-observed PR review links and evidence, not approval or merge readiness. The QA.army GitHub App runs dynamic and regression suites on qualifying pull requests and posts the QA.army check; configure/list/get manage dynamic verification, amend-intent signs a Workspace owner Intent Amendment for a POLICY_BLOCKED verification, and watch/watch-update manage an existing GitHub deployment watch for regression Groups. Reruns may consume up to three new Runs; planning is included.",
     memories: "Usage: qa-army memories <questions|answer|list|create|update|approve|reject|archive|clear|settings|graph|summary|refresh-summary|code-map|sla|sla-update|ingest-signal|import|history> --project prj_... [--layer business|technical] [--input JSON] [--memory mem_... --version N] [--request-key KEY]",
@@ -903,6 +1006,66 @@ interface SubcommandDoc {
 }
 
 const subcommandDocs: Readonly<Record<string, SubcommandDoc>> = {
+  "builds import": {
+    usage: "qa-army builds import --project prj_... --request-key KEY [--source firebase_app_distribution|apple_testflight] [--app-id ID] [--platform ios|android|desktop] [--input JSON]",
+    summary: "Import an immutable .apk, .ipa, .dmg, .app.zip, or .pkg build from connected Firebase App Distribution or Apple TestFlight credentials into S3 without exposing secrets or signed URLs.",
+    flags: [
+      "--project prj_...             Project ID (required)",
+      "--request-key KEY             Idempotency key, 8-128 safe chars (required)",
+      "--source PROVIDER             firebase_app_distribution or apple_testflight",
+      "--app-id ID                   Firebase App ID (fadAppId) or App Store Connect app ID",
+      "--project-number DIGITS       Firebase project number (4-20 digits)",
+      "--build-id ID                 Exact provider release/build identifier",
+      "--display-version VER         Human-readable version pin",
+      "--build-version VER           Build number/version code pin",
+      "--platform ios|android|desktop Optional platform override",
+      "--input JSON                  Alternative ImportNativeBuildRequest object",
+    ],
+    examples: [
+      "qa-army builds import --project prj_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --source firebase_app_distribution --app-id 1:1234567890:ios:abcdef1234 --platform ios --request-key import-fad-001",
+    ],
+  },
+  "builds sources": {
+    usage: "qa-army builds sources --project prj_...",
+    summary: "List connected Firebase App Distribution and Apple TestFlight build-source bindings (redacted KMS metadata only).",
+    flags: ["--project prj_...  Project ID (required)"],
+    examples: ["qa-army builds sources --project prj_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --json"],
+  },
+  "builds sources-connect": {
+    usage: "qa-army builds sources-connect --project prj_... --provider firebase_app_distribution|apple_testflight [--secret-env ENV] [--label TEXT] [--key-id ID] [--issuer-id UUID] [--fad-app-id ID] [--project-number DIGITS]",
+    summary: "Connect KMS-vaulted Firebase App Distribution or Apple TestFlight credentials for a Project (reads the secret from --secret-env, never CLI flags).",
+    flags: [
+      "--project prj_...     Project ID (required)",
+      "--provider PROVIDER   firebase_app_distribution or apple_testflight (required)",
+      "--secret-env ENV      Environment variable holding the secret/JSON/.p8 (default QA_ARMY_BUILD_SOURCE_SECRET)",
+      "--key-id ID           App Store Connect Key ID (apple_testflight)",
+      "--issuer-id UUID      App Store Connect Issuer ID (apple_testflight)",
+      "--fad-app-id ID       Firebase App ID (firebase_app_distribution)",
+      "--project-number N    Firebase project number (firebase_app_distribution)",
+    ],
+    examples: [
+      "QA_ARMY_BUILD_SOURCE_SECRET=... qa-army builds sources-connect --project prj_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --provider apple_testflight --key-id KEY12345 --issuer-id 11111111-2222-3333-4444-555555555555",
+    ],
+  },
+  "builds sources-disconnect": {
+    usage: "qa-army builds sources-disconnect --project prj_... --provider firebase_app_distribution|apple_testflight",
+    summary: "Disconnect and remove a KMS-vaulted Firebase App Distribution or Apple TestFlight build source.",
+    flags: ["--project prj_...  Project ID (required)", "--provider PROVIDER  firebase_app_distribution or apple_testflight (required)"],
+    examples: ["qa-army builds sources-disconnect --project prj_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --provider firebase_app_distribution"],
+  },
+  "builds releases": {
+    usage: "qa-army builds releases --project prj_... --provider firebase_app_distribution|apple_testflight [--app-id ID] [--project-number DIGITS] [--version VER] [--limit N]",
+    summary: "List available redacted releases/builds from a connected Firebase App Distribution or Apple TestFlight source.",
+    flags: [
+      "--project prj_...       Project ID (required)",
+      "--provider PROVIDER     firebase_app_distribution or apple_testflight (required)",
+      "--app-id ID             Filter by Firebase fadAppId or App Store Connect app ID",
+      "--project-number N      Filter by Firebase project number",
+      "--version VER           Filter by release/build version",
+      "--limit 1..100          Maximum releases to return",
+    ],
+    examples: ["qa-army builds releases --project prj_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --provider apple_testflight --json"],
+  },
   "prs list": {
     usage: "qa-army prs list --project prj_...",
     summary: "List PR verifications for a Project, including verification.check_run_id and verification.a2ui summary objects.",
@@ -1027,6 +1190,7 @@ const subcommandDocs: Readonly<Record<string, SubcommandDoc>> = {
       properties: {
         name: "string", description: "string|null", group_id: "tgr_...|null", enabled: "boolean",
         allow_web_search: "boolean", deep_thinking: "boolean", ephemeral_created_resource_cleanup: "boolean",
+        native_target: { build_id: "nbd_...", profile_id: "android-pixel9pro-15|ios-iphone16pro-18.2|desktop-linux-1440x900|desktop-macos-arm64" },
         steps: [{ type: "act|assert|login|signup|verify_otp|verify_link|screenshot", instruction: "string", enabled: "boolean", verification: { expectation: "string", timeout_ms: "number" } }],
       },
     },

@@ -15,6 +15,7 @@ explains the intended mapping.
 | Tests | `list`, `get`, `create`, `update`, `archive`, `delete`, `run` (`--test`, `--group`, `--project`, `--integration`, `--parallel`) |
 | Runs | `list`, `create`, `get`, `start`, `watch`, `wait`, `cancel`, `evidence` (0.2.10+) |
 | Signals & Bugs | `signals send`, `signals list`, `bugs list`, `bugs show`, `bugs triage`, `bugs fix`, `bugs settings` (0.2.14+) |
+| Builds & Desktop | `builds list`, `builds reserve`, `builds complete`, `builds import`, `builds sources`, `builds sources-connect`, `builds sources-disconnect`, `builds releases` (Firebase App Distribution, Apple TestFlight, `desktop-macos-arm64`) |
 | Account | `api-keys list`, `api-keys create`, `api-keys revoke` |
 
 `tests run` queues one durable saved Test in QA.army cloud. `--wait` returns the
