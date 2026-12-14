@@ -1299,4 +1299,92 @@ describe("concurrent Project and Regression Suite trigger (tests run --project -
       autoFixP0P1PrRegressions: true,
     });
   });
+
+  it("manages Firebase App Distribution & Apple TestFlight sources/releases/import without secret flag leaks and supports desktop-macos-arm64", async () => {
+    const projectId = `prj_${"6".repeat(32)}`;
+    const testId = `tst_${"7".repeat(32)}`;
+    const buildId = `nbd_${"8".repeat(32)}`;
+    const calls: { url: string; method: string; headers: Headers; body?: string }[] = [];
+    const secretP8 = ["-----BEGIN PRIVATE KEY-----", "FAKE_SECRET_P8_BODY", "-----END PRIVATE KEY-----"].join("\n");
+    const request = vi.fn<typeof fetch>(async (url, init) => {
+      const target = String(url);
+      calls.push({
+        url: target,
+        method: String(init?.method ?? "GET"),
+        headers: new Headers(init?.headers),
+        ...(typeof init?.body === "string" ? { body: init.body } : {}),
+      });
+      if (target.endsWith("/builds/sources")) {
+        return new Response(JSON.stringify({ provider: { provider_id: "apple_testflight", key_hint: "----" } }), { status: 201 });
+      }
+      if (target.endsWith("/builds/import")) {
+        return new Response(JSON.stringify({ build: { id: buildId, platform: "desktop", build_source: "apple_testflight" } }), { status: 201 });
+      }
+      return new Response(JSON.stringify({ ok: true }));
+    });
+    const out: string[] = [];
+    const err: string[] = [];
+    const io = { out: (s: string) => out.push(s), error: (s: string) => err.push(s) };
+    const env = { QA_ARMY_ACCESS_TOKEN: "tok", ASC_P8_SECRET: secretP8 };
+
+    // Secret flags in argv must fail closed before network calls.
+    expect(await runCli(["builds", "sources-connect", "--project", projectId, "--provider", "apple_testflight", "--p8", secretP8], env, io, request)).toBe(1);
+    expect(request).not.toHaveBeenCalled();
+
+    expect(await runCli(["builds", "sources", "--project", projectId, "--json"], env, io, request)).toBe(0);
+    expect(await runCli([
+      "builds", "sources-connect", "--project", projectId,
+      "--provider", "apple_testflight",
+      "--label", "Release Asc",
+      "--key-id", "KEY12345",
+      "--issuer-id", "11111111-2222-3333-4444-555555555555",
+      "--secret-env", "ASC_P8_SECRET",
+    ], env, io, request)).toBe(0);
+    expect(await runCli([
+      "builds", "releases", "--project", projectId,
+      "--provider", "firebase_app_distribution",
+      "--app-id", "1:1234567890:ios:abcdef1234",
+      "--project-number", "1234567890",
+      "--limit", "10",
+    ], env, io, request)).toBe(0);
+    expect(await runCli([
+      "builds", "import", "--project", projectId,
+      "--source", "apple_testflight",
+      "--build-id", "tf_mac_1",
+      "--platform", "desktop",
+      "--request-key", "import-tf-mac-001",
+    ], env, io, request)).toBe(0);
+    expect(await runCli([
+      "builds", "sources-disconnect", "--project", projectId,
+      "--provider", "apple_testflight",
+    ], env, io, request)).toBe(0);
+    expect(await runCli([
+      "tests", "update", "--test", testId, "--version", "1",
+      "--input", JSON.stringify({
+        name: "Launch macOS app",
+        enabled: true,
+        allow_web_search: false,
+        deep_thinking: false,
+        native_target: { build_id: buildId, profile_id: "desktop-macos-arm64" },
+        steps: [{ type: "assert", instruction: "Main window visible", enabled: true }],
+      }),
+    ], env, io, request)).toBe(0);
+
+    expect(calls[0]!.url).toBe(`https://api.qa.army/v1/projects/${projectId}/builds/sources`);
+    expect(calls[1]!.method).toBe("POST");
+    expect(JSON.parse(calls[1]!.body!)).toMatchObject({
+      provider_id: "apple_testflight",
+      key_id: "KEY12345",
+      issuer_id: "11111111-2222-3333-4444-555555555555",
+      api_key: secretP8,
+    });
+    expect(calls[2]!.url).toBe(`https://api.qa.army/v1/projects/${projectId}/builds/sources/firebase_app_distribution/releases?app_id=1%3A1234567890%3Aios%3Aabcdef1234&project_number=1234567890&limit=10`);
+    expect(calls[3]!.url).toBe(`https://api.qa.army/v1/projects/${projectId}/builds/import`);
+    expect(calls[3]!.headers.get("Idempotency-Key")).toBe("import-tf-mac-001");
+    expect(JSON.parse(calls[3]!.body!)).toEqual({ source: "apple_testflight", build_id: "tf_mac_1", platform: "desktop" });
+    expect(calls[4]!.url).toBe(`https://api.qa.army/v1/projects/${projectId}/builds/sources/apple_testflight`);
+    expect(calls[4]!.method).toBe("DELETE");
+    expect(JSON.parse(calls[5]!.body!).native_target).toEqual({ build_id: buildId, profile_id: "desktop-macos-arm64" });
+    expect(JSON.stringify(out)).not.toContain("FAKE_SECRET_P8_BODY");
+  });
 });

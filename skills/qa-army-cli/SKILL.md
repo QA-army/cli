@@ -204,6 +204,18 @@ qa-army bugs settings --project prj_... --continue-on-assertion-failure false --
 
 `bugs fix` starts a Temporal `DraftFixPrWorkflow` (`workflowId`) and returns immediately; wait on the returned fix job/draft PR before reporting completion.
 
+## Native Builds, macOS (`desktop-macos-arm64`), Firebase & TestFlight
+
+- Supported build formats: `.apk` (Android), `.ipa` / `.app.zip` / `.app.tar.gz` / `.app.tgz` (iOS), and `.dmg` / `.app.zip` / `.pkg` / `.html` / `.zip` (`desktop-macos-arm64` macOS Apple Silicon & `desktop-linux-1440x900`).
+- Never pass Firebase service accounts, `FIREBASE_TOKEN`, App Store Connect `.p8` keys, or signed URLs in CLI flags or Test steps; connect build sources via `--secret-env`:
+
+```bash
+qa-army builds sources --project prj_... --json
+QA_ARMY_BUILD_SOURCE_SECRET="..." qa-army builds sources-connect --project prj_... --provider firebase_app_distribution --fad-app-id 1:1234567890:ios:abcdef12 --project-number 1234567890
+qa-army builds releases --project prj_... --provider firebase_app_distribution --json
+qa-army builds import --project prj_... --source firebase_app_distribution --app-id 1:1234567890:ios:abcdef12 --platform ios --request-key import-fad-001 --json
+```
+
 ## Cloud plan limits
 
 | Plan | Price | Included Cloud Runs | Saved Tests | Managed Concurrent | BYOK Concurrent | Evidence Retention |
