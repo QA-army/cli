@@ -5,9 +5,9 @@
 ## Start
 
 ```sh
-npm install -g qa-army@0.2.14
+npm install -g qa-army@0.2.15
 # or install directly from the GitHub Release archive:
-# npm install -g https://github.com/QA-army/cli/releases/download/v0.2.14/qa-army-0.2.14.tgz
+# npm install -g https://github.com/QA-army/cli/releases/download/v0.2.15/qa-army-0.2.15.tgz
 qa-army auth agent-register --email you@example.com
 qa-army status --json
 qa-army capabilities
@@ -80,7 +80,7 @@ client; this source addition alone does not establish live availability.
 
 Memory management is undergoing release validation. Use a user session or profile API key; claimed WorkOS credentials do not authorize Memory management. Review evidence before approving proposals and keep credentials in Test Accounts. Published memory assists Test creation and individual Run actions; saved assertions still verify current behavior.
 
-## Native build registration & macOS / Firebase / TestFlight
+## Native build registration & macOS / Firebase / TestFlight (`v0.2.15+`)
 
 `builds list --project prj_...`, `builds reserve --project prj_... --input JSON --request-key KEY`, `builds complete --build nbd_...`, `builds sources --project prj_...`, `builds sources-connect --project prj_... --provider firebase_app_distribution|apple_testflight --secret-env ENV`, `builds sources-disconnect --project prj_... --provider ...`, `builds releases --project prj_... --provider ...`, and `builds import --project prj_... --request-key KEY --source ...` use the canonical Product API. Supported build formats include Android `.apk`, iOS `.ipa` / `.app.zip` / `.app.tar.gz` / `.app.tgz`, and Desktop (macOS Apple Silicon `desktop-macos-arm64` & Linux `desktop-linux-1440x900`) `.dmg` / `.app.zip` / `.pkg` / `.html` / `.zip` up to 512 MiB. Reserve metadata is `{ "filename": "Example.app.zip", "platform": "ios", "size": 123, "sha256": "<64 lowercase hex characters>" }`.
 
