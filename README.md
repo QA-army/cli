@@ -5,9 +5,9 @@
 ## Start
 
 ```sh
-npm install -g qa-army@0.2.15
+npm install -g @qa-army/cli@0.2.16
 # or install directly from the GitHub Release archive:
-# npm install -g https://github.com/QA-army/cli/releases/download/v0.2.15/qa-army-0.2.15.tgz
+# npm install -g https://github.com/QA-army/cli/releases/download/v0.2.16/qa-army-cli-0.2.16.tgz
 qa-army auth agent-register --email you@example.com
 qa-army status --json
 qa-army capabilities
