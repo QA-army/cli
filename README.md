@@ -1,6 +1,6 @@
 # QA.army CLI
 
-`qa-army` (also `qa`) is the lightweight command-line control plane for [QA.army](https://www.qa.army/) (built by [Perirun](https://perirun.com)): author durable plain-language Web and Mobile Tests, run PR and manual checks, and inspect verifiable JSON Run receipts. Requires Node.js 22+; MIT licensed.
+`qa-army` (also `qa`) is the lightweight command-line control plane for [QA.army](https://www.qa.army/) (built by [Perirun](https://perirun.com)): author durable plain-language Tests for web, mobile, desktop, and Mac, run PR and manual checks, and inspect verifiable JSON Run receipts. Requires Node.js 22+; MIT licensed.
 
 ## Start
 
@@ -27,7 +27,7 @@ qa-army setup --app-url https://example.com --project-name Example --input "$(ca
 
 | Target | Surface | Role of `qa-army` CLI | Status |
 | --- | --- | --- | --- |
-| **Rung 1–3 — QA.army Cloud** | `https://api.qa.army` ([www.qa.army](https://www.qa.army/pricing)) | Default target today. `$0` Free plan includes **10 saved Tests + 100 Cloud Runs / month** (renews monthly, `2` managed concurrent, `30d` retention, no card); paid tiers (`$39/mo` Hobby: `150` Runs/mo, `2` managed concurrent, `90d`; `$149/mo` Startup: `750` Runs/mo, `5` managed concurrent, `180d`; `$499/mo` Boost: `3,000` Runs/mo, `15` managed concurrent, `365d`; **BYOK concurrency uncapped across all plans**) add monthly Run pools, PR gates, and human-reviewed Verified Fix Draft PRs. | **Available** |
+| **Rung 1–3 — QA.army Cloud** | `https://api.qa.army` ([www.qa.army](https://www.qa.army/pricing)) | Default target today. `$0` Free includes **10 Tests and 100 Runs total** (`2` managed concurrent, `30d` retention, no card). Web, mobile, desktop, and Mac are on every plan. Paid tiers (`$39/mo` Hobby: `150` Runs/mo, `2` managed concurrent, `90d`; `$149/mo` Startup: `750` Runs/mo, `5` managed concurrent, `180d`; `$499/mo` Boost: `3,000` Runs/mo, `15` managed concurrent, `365d`; **BYOK concurrency uncapped across all plans**) add monthly Run pools, PR gates, and human-reviewed Verified Fix Draft PRs. | **Available** |
 | **Rung 0 — Self-Hosted (`AGPL-3.0-only`)** | [`QA-army/qa.army`](https://github.com/QA-army/qa.army) (`localhost`) | Same canonical OpenAPI Test/Run/Receipt contract against a local `AGPL-3.0-only` `qa.army` server (`MIT` subpackages per `NOTICE`; `Temporal` + `PGlite`/Postgres + `e2e`/`Midscene` + `odr`), without sending cloud WorkOS credentials off canonical HTTPS origins. | **Planned (`v0.1` bootstrap)** |
 | **Standalone `$0` Device Routing** | [`QA-army/open-device-router`](https://github.com/QA-army/open-device-router) (`odr`) | Direct `$0` `MIT` iOS Simulator, Android emulator, and free-tier device-cloud sessions (`odr.receipt/v1`). `qa-army` manages Tests and Runs; `odr` routes raw device sessions. | **Available (`odr` repo)** |
 | **Rung 4 — Sovereign Edge** | [Perirun (`perirun.com`)](https://perirun.com) | Sealed private-VPC or on-prem verification perimeter speaking the canonical QA.army API (`0` bytes leave the boundary). | **Talk to us** |
@@ -153,7 +153,13 @@ qa-army bugs fix --project prj_... --bug QAW-12 --request-key fix-qaw-12-001 --t
 qa-army bugs settings --project prj_... --continue-on-assertion-failure false --auto-fix-p0-p1-pr-regressions false --json
 ```
 
-Inject `QA_ARMY_API_KEY` or a governed access token through your secret mechanism; never put credentials in process arguments. The Free plan is $0 with 10 saved Tests and 100 Cloud Runs / month (renews monthly, 30-day retention, 2 managed concurrent, uncapped BYOK), no credit card required. For more capacity, Upgrade or Get started.
+Inject `QA_ARMY_API_KEY` or a governed access token through your secret mechanism; never put credentials in process arguments. The Free plan is $0 with 10 Tests and 100 Runs total (30-day retention, 2 managed concurrent, uncapped BYOK), no credit card required. Web, mobile, desktop, and Mac are on every plan. For more capacity, Upgrade or Get started.
+
+## Screen graph and execution platforms
+
+`qa screen-graph crawl <url> --project prj_... [--depth 0-4] [--budget 1-12] [--wait] [--json]` creates a screen graph (`release validation pending`). v0 sends `platform: "web"`. `--depth` defaults to 2 and `--budget` defaults to 8. The command generates an idempotency key, or sends `--request-key`. `qa screen-graph get <id> [--screen scr_...]` reads a graph or one screen. `qa screen-graph journeys <id>` lists journeys and the step path from each edge chain. These calls are not metered Test Runs. The product route returns HTTP 503 until screen-graph storage is applied.
+
+`qa tests create`, `qa tests run --test`, and `qa runs create` accept `--platform web|ios|android|desktop|mac`. Web, mobile, desktop, and Mac are on every plan. The CLI sends the value and prints the server's plan or runner error. `ios`, `android`, `desktop`, and `mac` currently return `platform runner not yet available`. `--platform` applies to one Test. `--local` stays a capability request. See [docs/local-runner.md](docs/local-runner.md) and [docs/personas.md](docs/personas.md).
 
 ## ACT outcomes
 
