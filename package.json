@@ -1,7 +1,7 @@
 {
   "name": "@qa-army/cli",
   "version": "0.2.16",
-  "description": "Agent-first CLI for QA.army plain-language Web and Mobile testing",
+  "description": "Agent-first CLI for QA.army plain-language web, mobile, desktop, and Mac testing",
   "keywords": [
     "ai",
     "automation",

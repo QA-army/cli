@@ -15,6 +15,8 @@ import { WorkosAgentAccessTokenProvider } from "./agent-access-token.js";
 import { WorkosAgentRegistrationClient, type AgentRegistrationProtocol } from "./workos-agent-registration.js";
 import { downloadEvidence, openEvidence } from "./evidence-download.js";
 import { runGroup, runProject, type GroupRunInput } from "./group-run.js";
+import { applyPlatformFlag, parseExecutionPlatform } from "./platforms.js";
+import { runScreenGraphCommand } from "./screen-graph.js";
 import { setupProject } from "./setup.js";
 
 export const QA_ARMY_CLI_VERSION = "0.2.16";
@@ -35,6 +37,8 @@ const supportedCommands = [
   "groups list", "groups get", "groups create", "groups update", "groups run", "groups add-test", "groups remove-test",
   "tests list", "tests get", "tests create", "tests update", "tests archive", "tests delete", "tests handoff-preview", "tests handoff-mappings", "tests run", "tests run --group", "tests run --project", "tests run --integration", "tests run --parallel",
   "runs list", "runs create", "runs get", "runs start", "runs watch", "runs wait", "runs cancel", "runs evidence",
+  "screen-graph crawl", "screen-graph get", "screen-graph journeys",
+  "tests run --platform",
   "evidence open", "evidence download",
   "api-keys list", "api-keys create", "api-keys revoke",
   "memories questions", "memories answer", "memories list", "memories create", "memories update", "memories approve", "memories reject", "memories archive", "memories delete", "memories clear", "memories settings", "memories graph", "memories summary", "memories refresh-summary", "memories code-map", "memories sla", "memories sla-update", "memories ingest-signal", "memories import", "memories history",
@@ -45,7 +49,7 @@ const supportedCommands = [
 
 const requestedTestRunFlags = [
   "--local", "--env", "--environment", "--project-environment-id",
-  "--url", "--mode", "--platform", "--device-model", "--app-id", "--headed",
+  "--url", "--mode", "--device-model", "--app-id", "--headed",
   "--browser", "--output", "--debug", "--system-prompt-file",
 ] as const;
 
@@ -109,6 +113,7 @@ export async function runCli(
       return 0;
     }
 
+    const json = args.includes("--json");
     const command = args.filter((value) => value !== "--json");
     if (command.length === 0) {
       io.out(helpText([]));
@@ -250,6 +255,17 @@ export async function runCli(
       io.out(helpText(command));
       return 0;
     }
+    if (command[0] === "screen-graph") {
+      if (!command[1] || !["crawl", "get", "journeys"].includes(command[1])) {
+        throw new Error(`Unknown command: screen-graph ${command[1] ?? ""}`.trim());
+      }
+      const credential = await apiCredential(environment, baseUrl, credentialStore, agentCredentialStore, agentProtocol);
+      const api = new VenkatApi(baseUrl, credential, request, commandRuntime, endpoints.appOrigin);
+      return await runScreenGraphCommand(command.slice(1), api, io, commandRuntime ?? {
+        now: () => performance.now(),
+        sleep: (milliseconds: number) => new Promise<void>((resolve) => { setTimeout(resolve, milliseconds); }),
+      }, json);
+    }
     if (command[0] === "create" && command[1] !== "test") {
       throw new Error(`Unknown command: ${command.slice(0, 2).join(" ")}`);
     }
@@ -261,13 +277,13 @@ export async function runCli(
     const api = new VenkatApi(baseUrl, credential, request, commandRuntime, endpoints.appOrigin);
     if (command[0] === "create" && command[1] === "test") {
       const options = readFlags(command.slice(2));
-      onlyFlags(options, ["--project", "--input"]);
+      onlyFlags(options, ["--project", "--input", "--platform"]);
       const result = await execute(api, "tests", "create", options);
       io.out(JSON.stringify(result, null, 2));
       return 0;
     }
     if (command[0] === "tests" && command[1] === "run") {
-      return executeTestRun(api, command.slice(2), io);
+      return await executeTestRun(api, command.slice(2), io);
     }
 
     const [resource, action, ...flags] = command;
@@ -384,6 +400,9 @@ async function executeTestRun(api: VenkatApi, args: readonly string[], io: CliIo
   const positional = args[0]?.startsWith("--") ? undefined : args[0];
   const flagArgs = args.filter((value, index) => value !== "--wait" && value !== "--remote" && !(index === 0 && positional));
   const options = readFlags(flagArgs);
+  if (options.has("--platform") && (options.has("--group") || options.has("--project") || options.has("--integration"))) {
+    throw new Error("--platform applies to a single Test Run. Omit it for a Group or Project run");
+  }
   if (options.has("--group")) {
     if (positional || options.has("--test")) {
       throw new Error("Pass either --test or --group, not both");
@@ -520,9 +539,10 @@ async function executeTestRun(api: VenkatApi, args: readonly string[], io: CliIo
     }, null, 2));
     return allPassed ? 0 : 1;
   }
-  onlyFlags(options, ["--test", "--timeout", "--interval"]);
+  onlyFlags(options, ["--test", "--timeout", "--interval", "--platform"]);
   const testId = validateId(positional ?? required(options, "--test"), "tst", "test ID");
-  const created = await api.create(testId);
+  const platform = options.has("--platform") ? parseExecutionPlatform(required(options, "--platform")) : undefined;
+  const created = platform ? await api.create(testId, platform) : await api.create(testId);
   const started = await api.start(created.id);
   if (!wait) {
     io.out(JSON.stringify({ command_status: "STARTED", run: started }, null, 2));
@@ -827,7 +847,10 @@ async function execute(
       const qs = query.toString();
       return api.operation(`/v1/projects/${id(flags, "--project", "prj")}/tests${qs ? `?${qs}` : ""}`);
     }
-    case "tests.create": onlyFlags(flags, ["--project", "--input"]); return api.operation(`/v1/projects/${id(flags, "--project", "prj")}/tests`, "POST", input());
+    case "tests.create": {
+      onlyFlags(flags, ["--project", "--input", "--platform"]);
+      return api.operation(`/v1/projects/${id(flags, "--project", "prj")}/tests`, "POST", applyPlatformFlag(input(), flags.get("--platform")));
+    }
     case "tests.get": onlyFlags(flags, ["--test"]); return api.operation(`/v1/tests/${id(flags, "--test", "tst")}`);
     case "tests.update": onlyFlags(flags, ["--test", "--version", "--input"]); return api.operation(`/v1/tests/${id(flags, "--test", "tst")}`, "PUT", input(), version());
     case "tests.archive": onlyFlags(flags, ["--test", "--version"]); await api.operation(`/v1/tests/${id(flags, "--test", "tst")}`, "DELETE", undefined, version()); return { archived: true };
@@ -867,7 +890,12 @@ async function execute(
       const limit = flags.has("--limit") ? positiveInteger(required(flags, "--limit"), "--limit", 50) : 20;
       return api.list(rawId(flags, "--test", "tst"), flags.get("--before"), limit, trigger);
     }
-    case "runs.create": onlyFlags(flags, ["--test"]); return api.create(rawId(flags, "--test", "tst"));
+    case "runs.create": {
+      onlyFlags(flags, ["--test", "--platform"]);
+      const platform = flags.has("--platform") ? parseExecutionPlatform(required(flags, "--platform")) : undefined;
+      const testId = rawId(flags, "--test", "tst");
+      return platform ? api.create(testId, platform) : api.create(testId);
+    }
     case "evidence.open": onlyFlags(flags, ["--evidence"]); return openEvidence(api, rawId(flags, "--evidence", "evd"));
     case "evidence.download": onlyFlags(flags, ["--evidence", "--output"]); return downloadEvidence(api,rawId(flags,"--evidence","evd"),required(flags,"--output"));
     case "runs.evidence": {
@@ -986,15 +1014,16 @@ function helpText(subject: readonly string[]): string {
     workspaces: "Usage: qa-army workspaces <list|create|get|update|archive|unarchive|delete|star|unstar> [options]\n\nRun `qa-army workspaces <action> --help` or `qa-army docs workspaces <action>` for flags.",
     projects: "Usage: qa-army projects <list|create|archive|unarchive|star|unstar|integrations|test-accounts|agent-email|agent-email-prepare> [options]\n\nRun `qa-army projects <action> --help` or `qa-army docs projects <action>` for flags.",
     groups: "Usage: qa-army groups <list|get|create|update|run|add-test|remove-test> [options]\n\nRun `qa-army groups <action> --help` or `qa-army docs groups <action>` for flags.",
-    tests: "Usage: qa-army tests <list|get|create|update|archive|delete|handoff-preview|handoff-mappings|run> [options]\n\nRun `qa-army tests <action> --help` or `qa-army docs tests <action>` for flags.",
-    runs: "Usage: qa-army runs <list|create|get|start|watch|wait|cancel|evidence> [options]\n\nRun `qa-army runs <action> --help` or `qa-army docs runs <action>` for flags.",
+    tests: "Usage: qa-army tests <list|get|create|update|archive|delete|handoff-preview|handoff-mappings|run> [options]\n\n--platform on tests create and tests run --test is web, ios, android, desktop, or mac. The server applies plan and runner checks. Run `qa-army tests <action> --help` for flags.",
+    runs: "Usage: qa-army runs <list|create|get|start|watch|wait|cancel|evidence> [options]\n\nruns create accepts --platform web|ios|android|desktop|mac. The server applies plan and runner checks. Run `qa-army runs <action> --help` for flags.",
+    "screen-graph": "Usage: qa-army screen-graph <crawl|get|journeys> [options]\n\nRelease validation pending. v0 crawls one public https URL for a web Project. Depth is 0-4 and the page budget is 1-12. A crawl is not a metered Test Run. Run `qa-army screen-graph <action> --help` for flags.",
     evidence: "Usage: qa-army evidence <open|download> --evidence evd_... [--output <new-file>]\n\nRun `qa-army evidence <action> --help` or `qa-army docs evidence <action>` for flags.",
     "api-keys": "Usage: qa-army api-keys <list|create|revoke> [options]",
     capabilities: "Usage: qa-army capabilities [--json]",
     request: 'Usage: qa-army request capability "command or feature"',
   };
   if (tokens[0] && detail[tokens[0]]) return detail[tokens[0]]!;
-  return `QA.army CLI ${QA_ARMY_CLI_VERSION}\n\nUsage: qa-army [options] <command>\n\nCommands:\n  auth           WorkOS agent registration and native credential lifecycle\n  status         Show safe authentication metadata\n  setup          Create/reuse a Project and Test, then run it to completion\n  workspaces     Manage, archive, star, and delete sole-owner Workspaces\n  projects       List, create, archive, star, and inspect Projects, integrations & accounts\n  groups         Manage Test Groups and many-to-many Test memberships\n  tests          Manage durable Tests and run individual Tests or Groups remotely\n  runs           List, create, start, wait for, inspect evidence, and cancel Runs\n  evidence       Open JSON/text Run evidence or download verified bytes\n  prs            Read PR evidence links; manage deployment watch and dynamic verification\n  api-keys       Manage profile API keys using an injected user token\n  capabilities   Print supported and request-capability commands\n  docs [topic]   Print agent-friendly CLI documentation, flags, and input schemas\n  request capability <name>\n                 Produce a stable request receipt for a missing capability\n\nOptions:\n  -V, --version  Print version\n  -h, --help     Show help (works on root, resource, and subcommands)\n  --json         Accepted on all commands; successful command output is JSON\n\nProduction API: ${QA_ARMY_API_ORIGIN}/v1\nDocumentation: https://qa.army/cli`;
+  return `QA.army CLI ${QA_ARMY_CLI_VERSION}\n\nUsage: qa-army [options] <command>\n\nCommands:\n  auth           WorkOS agent registration and native credential lifecycle\n  status         Show safe authentication metadata\n  setup          Create/reuse a Project and Test, then run it to completion\n  workspaces     Manage, archive, star, and delete sole-owner Workspaces\n  projects       List, create, archive, star, and inspect Projects, integrations & accounts\n  groups         Manage Test Groups and many-to-many Test memberships\n  tests          Manage durable Tests and run individual Tests or Groups remotely\n  runs           List, create, start, wait for, inspect evidence, and cancel Runs\n  screen-graph   Crawl and read a screen graph (release validation pending)\n  evidence       Open JSON/text Run evidence or download verified bytes\n  prs            Read PR evidence links; manage deployment watch and dynamic verification\n  api-keys       Manage profile API keys using an injected user token\n  capabilities   Print supported and request-capability commands\n  docs [topic]   Print agent-friendly CLI documentation, flags, and input schemas\n  request capability <name>\n                 Produce a stable request receipt for a missing capability\n\nOptions:\n  -V, --version  Print version\n  -h, --help     Show help (works on root, resource, and subcommands)\n  --json         Accepted on all commands; successful command output is JSON\n\nProduction API: ${QA_ARMY_API_ORIGIN}/v1\nDocumentation: https://qa.army/cli`;
 }
 
 interface SubcommandDoc {
@@ -1181,26 +1210,32 @@ const subcommandDocs: Readonly<Record<string, SubcommandDoc>> = {
     examples: ["qa-army tests list --project prj_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --limit 50 --include-archived true --json"],
   },
   "tests create": {
-    usage: "qa-army tests create --project prj_... --input '<SaveTestRequest JSON>'",
-    summary: "Create a saved Test with ordered plain-language steps.",
-    flags: ["--project prj_...  Project ID (required)", "--input JSON       SaveTestRequest object (required)"],
+    usage: "qa-army tests create --project prj_... --input '<SaveTestRequest JSON>' [--platform web|ios|android|desktop|mac]",
+    summary: "Create a saved Test with ordered plain-language steps. --platform is sent to the API. ios, android, desktop, and mac also need native_target. The server checks the plan and whether a runner exists.",
+    flags: [
+      "--project prj_...  Project ID (required)",
+      "--input JSON       SaveTestRequest object (required)",
+      "--platform VALUE   web, ios, android, desktop, or mac",
+    ],
     input_schema: {
       type: "object",
       required: ["name", "enabled", "allow_web_search", "deep_thinking", "steps"],
       properties: {
         name: "string", description: "string|null", group_id: "tgr_...|null", enabled: "boolean",
         allow_web_search: "boolean", deep_thinking: "boolean", ephemeral_created_resource_cleanup: "boolean",
+        platform: "web|ios|android|desktop|mac",
         native_target: { build_id: "nbd_...", profile_id: "android-pixel9pro-15|ios-iphone16pro-18.2|desktop-linux-1440x900|desktop-macos-arm64" },
         steps: [{ type: "act|assert|login|signup|verify_otp|verify_link|screenshot", instruction: "string", enabled: "boolean", verification: { expectation: "string", timeout_ms: "number" } }],
       },
     },
-    examples: ['qa-army tests create --project prj_... --input \'{"name":"Smoke","enabled":true,"allow_web_search":false,"deep_thinking":false,"steps":[{"type":"assert","instruction":"Heading visible","enabled":true}]}\''],
+    examples: ['qa-army tests create --project prj_... --platform web --input \'{"name":"Smoke","enabled":true,"allow_web_search":false,"deep_thinking":false,"steps":[{"type":"assert","instruction":"Heading visible","enabled":true}]}\''],
   },
   "tests run": {
-    usage: "qa-army tests run (--test tst_... | --group tgr_... [--project prj_...] | --project prj_... [--integration int_...]) [--parallel N] [--request-key KEY] [--wait] [--timeout MS] [--interval MS]",
-    summary: "Create and start cloud Runs for one Test, every enabled Test in a Test Group, or all enabled Tests across a Project / Regression Suite.",
+    usage: "qa-army tests run (--test tst_... [--platform web|ios|android|desktop|mac] | --group tgr_... [--project prj_...] | --project prj_... [--integration int_...]) [--parallel N] [--request-key KEY] [--wait] [--timeout MS] [--interval MS]",
+    summary: "Create and start cloud Runs for one Test, every enabled Test in a Test Group, or all enabled Tests across a Project / Regression Suite. --platform is sent on a single Test Run. The server reports plan and runner availability. ios, android, desktop, and mac currently return platform runner not yet available.",
     flags: [
       "--test tst_...         Run a single Test",
+      "--platform VALUE       web, ios, android, desktop, or mac. Single Test only",
       "--group tgr_...        Run all enabled Tests in a Test Group (1-20 Tests)",
       "--project prj_...      Run all enabled Tests in a Project (1-50 Tests), or scope --group",
       "--integration int_...  With --project, filter to the integration's Regression deployment-watch Test Groups",
@@ -1227,6 +1262,45 @@ const subcommandDocs: Readonly<Record<string, SubcommandDoc>> = {
       "qa-army runs evidence --run run_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --json",
       "qa-army runs evidence --run run_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --open evd_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb --json",
     ],
+  },
+  "runs create": {
+    usage: "qa-army runs create --test tst_... [--platform web|ios|android|desktop|mac]",
+    summary: "Create a Run for one saved Test. --platform must match the Test. The server applies plan and runner checks. ios, android, desktop, and mac currently return platform runner not yet available.",
+    flags: [
+      "--test tst_...    Test ID (required)",
+      "--platform VALUE  web, ios, android, desktop, or mac",
+    ],
+    examples: ["qa-army runs create --test tst_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --platform web --json"],
+  },
+  "screen-graph crawl": {
+    usage: "qa-army screen-graph crawl <https-url> --project prj_... [--depth 0-4] [--budget 1-12] [--request-key KEY] [--wait] [--timeout MS] [--interval MS] [--json]",
+    summary: "Start a screen-graph.v0 crawl of a public https URL. Release validation pending: the platform route is not merged, and it returns 503 until migration 189_screen_graphs is applied. Depth defaults to 2 (0-4). Page budget defaults to 8 (1-12). v0 crawls web only. The crawl run_id is not a metered Test Run. --wait polls until COMPLETED or FAILED.",
+    flags: [
+      "--project prj_...   Project id (required)",
+      "--depth 0-4         Crawl depth. Default 2. Depth 0 opens only the start URL",
+      "--budget 1-12       Pages opened. Default 8",
+      "--request-key KEY   Idempotency-Key. A repeat returns the stored crawl with duplicate: true",
+      "--wait               Poll until the graph completes or fails",
+      "--timeout MS        Wait timeout in ms (1000..3600000, default 900000)",
+      "--interval MS       Initial poll interval in ms (100..30000, default 1000)",
+      "--json              Print the screen graph and journey steps as JSON",
+    ],
+    examples: ["qa-army screen-graph crawl https://www.qa.army/ --project prj_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --depth 2 --budget 6 --wait"],
+  },
+  "screen-graph get": {
+    usage: "qa-army screen-graph get <sgr_...> [--screen scr_...] [--json]",
+    summary: "Read one screen graph, or one screen on that graph. Release validation pending.",
+    flags: [
+      "--screen scr_...  One screen id",
+      "--json           Print JSON",
+    ],
+    examples: ["qa-army screen-graph get sgr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --json"],
+  },
+  "screen-graph journeys": {
+    usage: "qa-army screen-graph journeys <sgr_...> [--json]",
+    summary: "List journeys on a screen graph with each step path. A journey is an ordered list of edges. Release validation pending. This does not identify ICP or Personas.",
+    flags: ["--json  Print JSON"],
+    examples: ["qa-army screen-graph journeys sgr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
   },
   "evidence open": {
     usage: "qa-army evidence open --evidence evd_...",

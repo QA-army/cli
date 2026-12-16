@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { PRODUCTION_AGENT_ENDPOINTS } from "./agent-endpoints.js";
 import { evidenceMetadata } from "./evidence-metadata.js";
+import { type ExecutionPlatform } from "./platforms.js";
 export interface RunCharge {
   readonly state: "RESERVED" | "CONSUMED" | "RELEASED";
   readonly units: number;
@@ -64,8 +65,9 @@ export class VenkatApi {
     readonly appOrigin: string = PRODUCTION_AGENT_ENDPOINTS.appOrigin,
   ) {}
 
-  async create(testId: string): Promise<RunReceipt> {
-    return this.call("/v1/runs", "POST", { test_id: testId }, randomUUID()) as Promise<RunReceipt>;
+  async create(testId: string, platform?: ExecutionPlatform): Promise<RunReceipt> {
+    const body = platform ? { test_id: testId, platform } : { test_id: testId };
+    return this.call("/v1/runs", "POST", body, randomUUID()) as Promise<RunReceipt>;
   }
 
   async list(testId: string, before?: string, limit = 20, trigger?: "manual" | "deploy"): Promise<RunListReceipt> {
@@ -176,18 +178,25 @@ export class VenkatApi {
 }
 
 async function apiFailure(response: Response): Promise<Error> {
-  if (response.status !== 403) {
-    await response.body?.cancel().catch(() => undefined);
-    return new Error(`QA.army API request failed (${response.status})`);
+  const problem = await readProblem(response);
+  if (response.status === 403) {
+    return problem
+      ? new Error(`QA.army API request forbidden (${problem.code}): ${problem.title}`)
+      : new Error("QA.army API request failed (403)");
   }
+  if (problem) return new Error(`QA.army API request failed (${response.status} ${problem.code}): ${problem.title}`);
+  return new Error(`QA.army API request failed (${response.status})`);
+}
+
+async function readProblem(response: Response): Promise<{ readonly code: string; readonly title: string } | undefined> {
   try {
     const body = record(await response.json());
     const code = string(body.code);
-    const remediation = string(body.title);
-    if (!/^[a-z][a-z0-9_]{1,63}$/.test(code) || remediation.length < 1 || remediation.length > 500) throw new Error();
-    return new Error(`QA.army API request forbidden (${code}): ${remediation}`);
+    const title = string(body.title);
+    if (!/^[a-z][a-z0-9_]{1,63}$/.test(code) || title.length < 1 || title.length > 500) return undefined;
+    return { code, title };
   } catch {
-    return new Error("QA.army API request failed (403)");
+    return undefined;
   }
 }
 
