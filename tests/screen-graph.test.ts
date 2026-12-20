@@ -296,7 +296,7 @@ describe("execution platform", () => {
 });
 
 describe("plan copy", () => {
-  it("states Free as 100 Runs total and every platform on every plan", () => {
+  it("states Free as 100 Cloud Runs/mo renewing monthly and every platform on every plan", () => {
     const files = [
       "README.md",
       "AGENTS.md",
@@ -304,14 +304,14 @@ describe("plan copy", () => {
       "skills/qa-army-cli/SKILL.md",
       "skills/qa-army-cli/references/capabilities.md",
     ];
-    const stale = [/100 Cloud Runs/i, /100\/month/, /renews monthly/i, /renewing monthly/i, /Web & Mobile only/i, /Boost-only/i];
+    const stale = [/100 Runs total/i, /100 total/, /does not renew/i, /Web & Mobile only/i, /Boost-only/i];
     for (const file of files) {
       const text = readFileSync(file, "utf8");
       for (const pattern of stale) expect(text).not.toMatch(pattern);
       expect(text).toMatch(/Web, mobile, desktop, and Mac are on every plan/);
     }
-    expect(readFileSync("README.md", "utf8")).toMatch(/10 Tests and 100 Runs total/);
-    expect(readFileSync("skills/qa-army-cli/SKILL.md", "utf8")).toContain("| Free | $0 (no card) | 100 total |");
+    expect(readFileSync("README.md", "utf8")).toMatch(/10 Tests and 100 Cloud Runs\/mo \(renews monthly\)/);
+    expect(readFileSync("skills/qa-army-cli/SKILL.md", "utf8")).toContain("| Free | $0 (no card) | 100/mo (renews monthly) |");
     expect(readFileSync("README.md", "utf8")).toMatch(/Upgrade or Get started/);
   });
 });

@@ -70,8 +70,8 @@ applicable tests is not a pass. Proven on QA-army/landing-marketing PRs #37 and
    `repository_id`, `test_group_ids`, and `enabled`.
 4. Confirm sandbox safety before enabling. Planning is included; completed
    generated Tests and regression Runs consume the shared Workspace Run
-   allowance. Free is $0 with 10 Tests and 100 Runs total
-   (30-day retention, 2 managed concurrent, uncapped BYOK), no
+   allowance. Free is $0 with 10 Tests and 100 Cloud Runs/mo
+   (renews monthly, 30-day retention, 2 managed concurrent, uncapped BYOK), no
    card required. Web, mobile, desktop, and Mac are on every plan. For more capacity, Upgrade or Get started.
 
 Configuration, usage, cancel, promote, `projects integrations`, and
