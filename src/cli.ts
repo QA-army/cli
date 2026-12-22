@@ -35,7 +35,7 @@ const supportedCommands = [
   "projects list", "projects create", "projects archive", "projects unarchive", "projects star", "projects unstar", "projects integrations", "projects test-accounts", "projects agent-email", "projects agent-email-prepare",
   "members list", "invitations create",
   "groups list", "groups get", "groups create", "groups update", "groups run", "groups add-test", "groups remove-test",
-  "tests list", "tests get", "tests create", "tests update", "tests archive", "tests delete", "tests handoff-preview", "tests handoff-mappings", "tests run", "tests run --group", "tests run --project", "tests run --integration", "tests run --parallel",
+  "tests list", "tests get", "tests create", "tests update", "tests archive", "tests delete", "tests handoff-preview", "tests handoff-mappings", "tests schedules", "tests schedule", "tests schedule-set", "tests schedule-clear", "tests run", "tests run --group", "tests run --project", "tests run --integration", "tests run --parallel",
   "runs list", "runs create", "runs get", "runs start", "runs watch", "runs wait", "runs cancel", "runs evidence",
   "screen-graph crawl", "screen-graph get", "screen-graph journeys",
   "tests run --platform",
@@ -71,7 +71,7 @@ const apiActions: Readonly<Record<string, readonly string[]>> = {
   members: ["list"],
   invitations: ["create"],
   groups: ["list", "get", "create", "update", "run", "add-test", "remove-test"],
-  tests: ["list", "get", "create", "update", "archive", "delete", "handoff-preview", "handoff-mappings", "run"],
+  tests: ["list", "get", "create", "update", "archive", "delete", "handoff-preview", "handoff-mappings", "schedules", "schedule", "schedule-set", "schedule-clear", "run"],
   evidence: ["open", "download"],
   runs: ["list", "create", "get", "start", "watch", "wait", "cancel", "evidence"],
   signals: ["send", "list"],
@@ -871,6 +871,19 @@ async function execute(
       return api.operation(`/v1/tests/${testId}/handoff-preview`, "POST", body, expectedVersion);
     }
     case "tests.handoff-mappings": onlyFlags(flags, ["--test"]); return api.operation(`/v1/tests/${id(flags, "--test", "tst")}/handoff-mappings`);
+    case "tests.schedules": onlyFlags(flags, ["--project"]); return api.operation(`/v1/projects/${id(flags, "--project", "prj")}/schedules`);
+    case "tests.schedule": onlyFlags(flags, ["--test"]); return api.operation(`/v1/tests/${id(flags, "--test", "tst")}/schedule`);
+    case "tests.schedule-set": {
+      onlyFlags(flags, ["--test", "--every-minutes"]);
+      const minutes = positiveInteger(required(flags, "--every-minutes"), "--every-minutes", 10_080);
+      return api.operation(`/v1/tests/${id(flags, "--test", "tst")}/schedule`, "PUT", { interval_minutes: minutes });
+    }
+    case "tests.schedule-clear": {
+      onlyFlags(flags, ["--test"]);
+      const testId = id(flags, "--test", "tst");
+      await api.operation(`/v1/tests/${testId}/schedule`, "DELETE");
+      return { cleared: true, test_id: decodeURIComponent(testId) };
+    }
     case "tests.delete": {
       onlyFlags(flags, ["--test"]);
       const testId = id(flags, "--test", "tst");
@@ -1014,7 +1027,7 @@ function helpText(subject: readonly string[]): string {
     workspaces: "Usage: qa-army workspaces <list|create|get|update|archive|unarchive|delete|star|unstar> [options]\n\nRun `qa-army workspaces <action> --help` or `qa-army docs workspaces <action>` for flags.",
     projects: "Usage: qa-army projects <list|create|archive|unarchive|star|unstar|integrations|test-accounts|agent-email|agent-email-prepare> [options]\n\nRun `qa-army projects <action> --help` or `qa-army docs projects <action>` for flags.",
     groups: "Usage: qa-army groups <list|get|create|update|run|add-test|remove-test> [options]\n\nRun `qa-army groups <action> --help` or `qa-army docs groups <action>` for flags.",
-    tests: "Usage: qa-army tests <list|get|create|update|archive|delete|handoff-preview|handoff-mappings|run> [options]\n\n--platform on tests create and tests run --test is web, ios, android, desktop, or mac. The server applies plan and runner checks. Run `qa-army tests <action> --help` for flags.",
+    tests: "Usage: qa-army tests <list|get|create|update|archive|delete|handoff-preview|handoff-mappings|schedules|schedule|schedule-set|schedule-clear|run> [options]\n\n--platform on tests create and tests run --test is web, ios, android, desktop, or mac. The server applies plan and runner checks. Run `qa-army tests <action> --help` for flags.",
     runs: "Usage: qa-army runs <list|create|get|start|watch|wait|cancel|evidence> [options]\n\nruns create accepts --platform web|ios|android|desktop|mac. The server applies plan and runner checks. Run `qa-army runs <action> --help` for flags.",
     "screen-graph": "Usage: qa-army screen-graph <crawl|get|journeys> [options]\n\nRelease validation pending. v0 crawls one public https URL for a web Project. Depth is 0-4 and the page budget is 1-12. A crawl is not a metered Test Run. Run `qa-army screen-graph <action> --help` for flags.",
     evidence: "Usage: qa-army evidence <open|download> --evidence evd_... [--output <new-file>]\n\nRun `qa-army evidence <action> --help` or `qa-army docs evidence <action>` for flags.",
@@ -1229,6 +1242,12 @@ const subcommandDocs: Readonly<Record<string, SubcommandDoc>> = {
       },
     },
     examples: ['qa-army tests create --project prj_... --platform web --input \'{"name":"Smoke","enabled":true,"allow_web_search":false,"deep_thinking":false,"steps":[{"type":"assert","instruction":"Heading visible","enabled":true}]}\''],
+  },
+  "tests schedule-set": {
+    usage: "qa-army tests schedule-set --test tst_... --every-minutes N",
+    summary: "Run a saved Test on a repeating interval, replacing any existing schedule.",
+    flags: ["--test tst_...       Test to schedule", "--every-minutes N    Interval from 1 to 10080 minutes; the first Run is due one interval from now"],
+    examples: ["qa-army tests schedule-set --test tst_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --every-minutes 1440 --json"],
   },
   "tests run": {
     usage: "qa-army tests run (--test tst_... [--platform web|ios|android|desktop|mac] | --group tgr_... [--project prj_...] | --project prj_... [--integration int_...]) [--parallel N] [--request-key KEY] [--wait] [--timeout MS] [--interval MS]",

@@ -135,6 +135,9 @@ qa-army tests run --project prj_... --integration int_... --parallel 5 --wait --
 # 1-hop verified step handoffs (0 Runs charged)
 qa-army tests handoff-preview --test tst_... [--source-test tst_...] --json
 qa-army tests handoff-mappings --test tst_... --json
+qa-army tests schedule-set --test tst_... --every-minutes 1440 --json
+qa-army tests schedules --project prj_... --json
+qa-army tests schedule-clear --test tst_... --json
 
 # System of Record memory & PR intent amendments
 qa-army memories list --project prj_... --layer business --json
