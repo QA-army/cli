@@ -165,8 +165,8 @@ Use `groups list/create/get/update` for native Test Groups and
 step reuse (consuming zero Runs), and `runs get --run <runId>` to inspect any
 recorded `handoff` receipt. Use `tests schedule-set --test <testId> --every-minutes N`
 to repeat a Test, `tests schedules --project <projectId>` to list schedules and
-`tests schedule-clear --test <testId>` to stop one. Scheduling needs a signed-in
-user token; claimed agents are refused. Move a Test or
+`tests schedule-clear --test <testId>` to stop one. The first scheduled Run starts
+one interval after you set it. Move a Test or
 change its enabled state with the current version and full `tests update`
 definition, preserving steps, settings and journey metadata. Use
 `tests list --include-archived --group <groupId> --limit <n> --before <ts>` for
