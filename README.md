@@ -189,8 +189,9 @@ To revisit a saved set, select its date in Memory, use CLI `memories questions -
 
 Remote, CI or sandboxed agents whose user is not at the machine run
 `qa-army auth agent-register --email you@example.com --print-link`, send the
-printed `verification_uri`, then run `qa-army auth agent-claim` and enter the
-relayed code on stdin. The claim attempt is short-lived (see `expires_at`);
+printed `verification_uri`, then run `qa-army auth agent-claim`. It waits until
+the person approves in their browser and then signs in, with no code to copy.
+If the wait is interrupted, run it again. The claim attempt is short-lived (see `expires_at`);
 `qa-army auth agent-claim --new-link true` prints a fresh link for the same
 registration until `claim_expires_at`.
 
