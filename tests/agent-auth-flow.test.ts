@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { describe, expect, it, vi } from "vitest";
+import { agentMatchCode } from "../src/agent-match-code.js";
 import { EventEmitter } from "node:events";
-import { PassThrough } from "node:stream";
 import {
-  HiddenStdinUserCodeReader,
   MacOsStdinVerificationUriOpener,
   SystemVerificationUriOpener,
   WorkosAgentAuthCommand,
@@ -60,7 +59,7 @@ function fixture(overrides: { readonly storeFailure?: boolean } = {}) {
     delete: vi.fn(),
   };
   const opener = { open: vi.fn(async () => { order.push("open"); }) };
-  const codeReader = { read: vi.fn(async () => { order.push("read"); return userCode; }) };
+  const approvals = { wait: vi.fn(async () => { order.push("approved"); return userCode; }) };
   const request = vi.fn<typeof fetch>(async () => {
     order.push("api");
     return new Response(JSON.stringify({ user: { id: qaUserId }, destination: { kind: "create_workspace", path: "/onboarding/workspace" } }), {
@@ -68,31 +67,32 @@ function fixture(overrides: { readonly storeFailure?: boolean } = {}) {
       headers: { "content-type": "application/json" },
     });
   });
-  return { order, protocol, store, opener, codeReader, request };
+  return { order, protocol, store, opener, approvals, request };
 }
 
-describe("one-link manual-code agent authentication", () => {
-  it("opens one link, consumes one hidden code, vaults credentials before exchange, and verifies M2", async () => {
+describe("one-link browser-approved agent authentication", () => {
+  it("opens one link, waits for one approval, vaults credentials before exchange, and verifies M2", async () => {
     const f = fixture();
     const awaiting: unknown[] = [];
-    const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.codeReader, f.opener, f.request);
+    const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.approvals, f.opener, f.request);
     const result = await command.registerAndClaim({
       loginHint: "person@example.com",
       productApiBaseUrl: "https://api.qa.army",
-      onAwaitingUserCode: (value) => awaiting.push(value),
+      onAwaitingApproval: (value) => awaiting.push(value),
     });
 
-    expect(f.order).toEqual(["register", "open", "read", "complete", "vault", "exchange", "api"]);
+    expect(f.order).toEqual(["register", "open", "approved", "complete", "vault", "exchange", "api"]);
     expect(f.opener.open).toHaveBeenCalledOnce();
-    expect(f.codeReader.read).toHaveBeenCalledOnce();
+    expect(f.approvals.wait).toHaveBeenCalledOnce();
     expect(f.protocol.completeClaim).toHaveBeenCalledOnce();
     expect(f.store.set).toHaveBeenCalledOnce();
     expect(f.request.mock.calls[0]?.[1]?.headers).toMatchObject({ authorization: `Bearer ${accessToken}` });
     expect(awaiting).toEqual([{
-      status: "AWAITING_USER_CODE",
+      status: "AWAITING_APPROVAL",
       registration_id: registrationId,
       verification_uri_origin: "https://app.qa.army",
       verification_uri_path: "/auth/agent/claim",
+      match_code: agentMatchCode(attemptToken),
       expires_at: "2026-09-08T17:30:00.000Z",
     }]);
     expect(result).toEqual({
@@ -111,11 +111,11 @@ describe("one-link manual-code agent authentication", () => {
 
   it("does not exchange or call QA.army when the post-claim native-vault write fails", async () => {
     const f = fixture({ storeFailure: true });
-    const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.codeReader, f.opener, f.request);
+    const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.approvals, f.opener, f.request);
     await expect(command.registerAndClaim({
       loginHint: "person@example.com",
       productApiBaseUrl: "https://api.qa.army",
-      onAwaitingUserCode: () => undefined,
+      onAwaitingApproval: () => undefined,
     })).rejects.toThrow("native store unavailable");
     expect(f.protocol.completeClaim).toHaveBeenCalledOnce();
     expect(f.protocol.exchangeAssertion).not.toHaveBeenCalled();
@@ -124,33 +124,16 @@ describe("one-link manual-code agent authentication", () => {
 
   it("rejects an attacker-controlled Product API origin before registration or token exchange", async () => {
     const f = fixture();
-    const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.codeReader, f.opener, f.request);
+    const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.approvals, f.opener, f.request);
     await expect(command.registerAndClaim({
       loginHint: "person@example.com",
       productApiBaseUrl: "https://attacker.example/collect",
-      onAwaitingUserCode: () => undefined,
+      onAwaitingApproval: () => undefined,
     })).rejects.toThrow("The QA.army Product API origin is invalid");
     expect(f.protocol.register).not.toHaveBeenCalled();
     expect(f.protocol.completeClaim).not.toHaveBeenCalled();
     expect(f.protocol.exchangeAssertion).not.toHaveBeenCalled();
     expect(f.request).not.toHaveBeenCalled();
-  });
-
-  it("reads a TTY user code with echo disabled and restores terminal mode", async () => {
-    const modes: boolean[] = [];
-    const input = new PassThrough() as PassThrough & {
-      isTTY: boolean;
-      isRaw: boolean;
-      setRawMode(mode: boolean): void;
-    };
-    input.isTTY = true;
-    input.isRaw = false;
-    input.setRawMode = (mode) => { modes.push(mode); input.isRaw = mode; };
-    const read = new HiddenStdinUserCodeReader(input).read();
-    input.end("bcdf-ghjk\n");
-
-    await expect(read).resolves.toBe(userCode);
-    expect(modes).toEqual([true, false]);
   });
 
   it("opens the token-bearing URI through stdin with an empty child-process argument list", async () => {
@@ -223,14 +206,15 @@ describe("relayable claim link for remote, CI and sandboxed agents (AO-1, AO-4)"
     };
   }
 
-  it("prints the full link without opening a browser, then completes once from the relayed code", async () => {
+  it("prints the full link without opening a browser, then completes once after the approval", async () => {
     const f = fixture();
     const pending = pendingStore();
-    const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.codeReader, f.opener, f.request, pending);
+    const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.approvals, f.opener, f.request, pending);
     const link = await command.start({ loginHint: "Person@Example.com" });
     expect(link).toMatchObject({
-      status: "AWAITING_USER_CODE", registration_id: registrationId,
+      status: "AWAITING_APPROVAL", registration_id: registrationId,
       verification_uri: `https://app.qa.army/auth/agent/claim?token=${attemptToken}`,
+      match_code: agentMatchCode(attemptToken),
       expires_at: "2026-09-08T17:30:00.000Z", claim_expires_at: "2026-09-08T18:00:00.000Z",
     });
     expect(JSON.stringify(link)).not.toContain(claimToken);
@@ -245,12 +229,25 @@ describe("relayable claim link for remote, CI and sandboxed agents (AO-1, AO-4)"
     expect(f.protocol.completeClaim).toHaveBeenCalledOnce();
   });
 
+  it("keeps the pending claim when the wait is interrupted, so running it again finishes (Claude Duet handoff)", async () => {
+    const f = fixture();
+    const pending = pendingStore();
+    f.approvals.wait.mockRejectedValueOnce(new Error("interrupted"));
+    const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.approvals, f.opener, f.request, pending);
+    await command.start({ loginHint: "person@example.com" });
+    await expect(command.complete({ productApiBaseUrl: "https://api.qa.army" })).rejects.toThrow("interrupted");
+    expect(f.protocol.completeClaim).not.toHaveBeenCalled();
+    expect(pending.delete).not.toHaveBeenCalled();
+    await expect(command.complete({ productApiBaseUrl: "https://api.qa.army" })).resolves.toMatchObject({ status: "AUTHENTICATED" });
+    expect(f.protocol.completeClaim).toHaveBeenCalledOnce();
+  });
+
   it("reuses a live pending link instead of orphaning one already sent", async () => {
     vi.useFakeTimers({ now: new Date("2026-09-08T17:10:00.000Z") });
     try {
       const f = fixture();
       const pending = pendingStore();
-      const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.codeReader, f.opener, f.request, pending);
+      const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.approvals, f.opener, f.request, pending);
       const first = await command.start({ loginHint: "person@example.com" });
       expect(await command.start({ loginHint: "person@example.com" })).toEqual(first);
       expect(f.protocol.register).toHaveBeenCalledOnce();
@@ -275,11 +272,12 @@ describe("relayable claim link for remote, CI and sandboxed agents (AO-1, AO-4)"
         verificationUri: `https://app.qa.army/auth/agent/claim?token=${fresh}`, verificationExpiresAt: "2026-09-08T17:45:00.000Z",
       }));
       const pending = pendingStore();
-      const command = new WorkosAgentAuthCommand({ ...f.protocol, restartClaim }, f.store, f.codeReader, f.opener, f.request, pending);
+      const command = new WorkosAgentAuthCommand({ ...f.protocol, restartClaim }, f.store, f.approvals, f.opener, f.request, pending);
       await command.start({ loginHint: "person@example.com" });
       const link = await command.newLink();
       expect(restartClaim).toHaveBeenCalledWith(expect.objectContaining({ claimToken }), "person@example.com");
       expect(link.verification_uri).toContain(fresh);
+      expect(link.match_code).toBe(agentMatchCode(fresh));
       vi.setSystemTime(new Date("2026-09-08T18:00:01.000Z"));
       await expect(command.newLink()).rejects.toThrow("registration expired");
     } finally { vi.useRealTimers(); }
@@ -292,10 +290,10 @@ describe("one identity per keyring slot (AO-3)", () => {
     vi.mocked(f.store.get).mockResolvedValue({ registrationId, assertion, assertionExpiresAt: "2099-01-01T00:00:00.000Z",
       refreshToken, refreshExpiresAt: "2099-01-01T00:00:00.000Z" });
     const pending = { get: vi.fn(), set: vi.fn(), delete: vi.fn() };
-    const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.codeReader, f.opener, f.request, pending);
+    const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.approvals, f.opener, f.request, pending);
     await expect(command.start({ loginHint: "person@example.com" })).rejects.toThrow("QA_ARMY_PROFILE");
     await expect(command.registerAndClaim({ loginHint: "person@example.com", productApiBaseUrl: "https://api.qa.army",
-      onAwaitingUserCode: vi.fn() })).rejects.toThrow("already holds an agent identity");
+      onAwaitingApproval: vi.fn() })).rejects.toThrow("already holds an agent identity");
     expect(f.protocol.register).not.toHaveBeenCalled();
     vi.mocked(pending.get).mockResolvedValue({ loginHint: "person@example.com", registration: {
       registrationId, claimToken, claimExpiresAt: "2099-01-01T00:00:00.000Z",
@@ -304,7 +302,7 @@ describe("one identity per keyring slot (AO-3)", () => {
       refreshToken, refreshExpiresAt: "2099-01-01T00:00:00.000Z" });
     await expect(command.complete({ productApiBaseUrl: "https://api.qa.army" })).rejects.toThrow(/cannot finish here and was discarded.*QA_ARMY_PROFILE/);
     expect(f.protocol.completeClaim).not.toHaveBeenCalled();
-    expect(f.codeReader.read).not.toHaveBeenCalled();
+    expect(f.approvals.wait).not.toHaveBeenCalled();
     expect(pending.delete).toHaveBeenCalledOnce();
     expect(f.store.delete).not.toHaveBeenCalled();
   });
@@ -316,7 +314,7 @@ describe("one identity per keyring slot (AO-3)", () => {
     let saved: unknown = { loginHint: "person@example.com", registration: { registrationId, claimToken, claimExpiresAt: "2099-01-01T00:00:00.000Z",
       verificationUri: `https://app.qa.army/auth/agent/claim?token=${attemptToken}`, verificationExpiresAt: "2099-01-01T00:00:00.000Z" } };
     const pending = { get: vi.fn(async () => saved as never), set: vi.fn(), delete: vi.fn(async () => { saved = undefined; return true; }) };
-    const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.codeReader, f.opener, f.request, pending);
+    const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.approvals, f.opener, f.request, pending);
     expect(await command.complete({ productApiBaseUrl: "https://api.qa.army" })).toMatchObject({ status: "AUTHENTICATED", registration_id: registrationId });
     expect(f.protocol.completeClaim).not.toHaveBeenCalled();
     expect(f.store.delete).not.toHaveBeenCalled();
@@ -329,7 +327,7 @@ describe("one identity per keyring slot (AO-3)", () => {
     let saved: unknown = { loginHint: "person@example.com", registration: { registrationId, claimToken, claimExpiresAt: "2099-01-01T00:00:00.000Z",
       verificationUri: `https://app.qa.army/auth/agent/claim?token=${attemptToken}`, verificationExpiresAt: "2099-01-01T00:00:00.000Z" } };
     const pending = { get: vi.fn(async () => saved as never), set: vi.fn(async (next: unknown) => { saved = next; }), delete: vi.fn(async () => { saved = undefined; return true; }) };
-    const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.codeReader, f.opener, f.request, pending);
+    const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.approvals, f.opener, f.request, pending);
     await expect(command.complete({ productApiBaseUrl: "https://api.qa.army" })).rejects.toThrow("ambiguous");
     expect(saved).toMatchObject({ completionStarted: true });
     await expect(command.complete({ productApiBaseUrl: "https://api.qa.army" })).rejects.toThrow("cannot be replayed");
@@ -346,7 +344,7 @@ describe("pending claims that cannot be finished (cli#38 Bugbot)", () => {
     const f = fixture();
     let saved: unknown = { ...live, completionStarted: true };
     const pending = { get: vi.fn(async () => saved as never), set: vi.fn(async (next: unknown) => { saved = next; }), delete: vi.fn(async () => { saved = undefined; return true; }) };
-    const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.codeReader, f.opener, f.request, pending);
+    const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.approvals, f.opener, f.request, pending);
     const link = await command.start({ loginHint: "person@example.com" });
     expect(f.protocol.register).toHaveBeenCalledOnce();
     expect(pending.delete).toHaveBeenCalledOnce();
@@ -357,9 +355,9 @@ describe("pending claims that cannot be finished (cli#38 Bugbot)", () => {
   it("interactive registration cannot occupy a slot while a printed link is still pending", async () => {
     const f = fixture();
     const pending = { get: vi.fn(async () => live as never), set: vi.fn(), delete: vi.fn() };
-    const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.codeReader, f.opener, f.request, pending);
+    const command = new WorkosAgentAuthCommand(f.protocol, f.store, f.approvals, f.opener, f.request, pending);
     await expect(command.registerAndClaim({ loginHint: "person@example.com", productApiBaseUrl: "https://api.qa.army",
-      onAwaitingUserCode: vi.fn() })).rejects.toThrow("still pending");
+      onAwaitingApproval: vi.fn() })).rejects.toThrow("still pending");
     expect(f.protocol.register).not.toHaveBeenCalled();
     expect(f.store.set).not.toHaveBeenCalled();
   });
