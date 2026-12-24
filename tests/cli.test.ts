@@ -612,6 +612,7 @@ describe("QA.army WorkOS agent registration command", () => {
           registration_id: registrationId,
           verification_uri_origin: "https://app.qa.army",
           verification_uri_path: "/auth/agent/claim",
+          match_code: "12C-G8Y",
           expires_at: "2026-09-08T17:30:00.000Z",
         });
         return {
@@ -646,7 +647,7 @@ describe("QA.army WorkOS agent registration command", () => {
     const registrationId = `agent_reg_${"R".repeat(26)}`;
     const qaUserId = `usr_${"1".repeat(32)}`;
     const link = { status: "AWAITING_APPROVAL", registration_id: registrationId,
-      verification_uri: "https://app.qa.army/auth/agent/claim?token=cat_" + "A".repeat(24),
+      verification_uri: "https://app.qa.army/auth/agent/claim?token=cat_" + "A".repeat(24), match_code: "12C-G8Y",
       expires_at: "2026-09-08T17:30:00.000Z", claim_expires_at: "2026-09-08T18:00:00.000Z", next: "x" } as const;
     const pending = { start: vi.fn(async () => link), newLink: vi.fn(async () => link), complete: vi.fn(async () => ({
       status: "AUTHENTICATED", registration_id: registrationId, qa_user_id: qaUserId, access_token_expires_in: 300,
@@ -659,6 +660,7 @@ describe("QA.army WorkOS agent registration command", () => {
     const started = await run(["auth", "agent-register", "--email", "person@example.com", "--print-link"]);
     expect(started.code).toBe(0);
     expect(JSON.parse(started.output[0]!).verification_uri).toBe(link.verification_uri);
+    expect(JSON.parse(started.output[0]!).match_code).toBe(link.match_code);
     expect(pending.start).toHaveBeenCalledWith({ loginHint: "person@example.com" });
     expect(legacy.registerAndClaim).not.toHaveBeenCalled();
     expect((await run(["auth", "agent-claim", "--new-link", "true"])).code).toBe(0);
@@ -671,7 +673,7 @@ describe("QA.army WorkOS agent registration command", () => {
   it("status reports a claim in flight so a sent link is not orphaned (AO-1)", async () => {
     const output: string[] = [];
     const pending = { start: vi.fn(), newLink: vi.fn(), complete: vi.fn(), pendingStatus: vi.fn(async () => ({
-      registration_id: `agent_reg_${"R".repeat(26)}`, expires_at: "2026-09-08T17:30:00.000Z",
+      match_code: "12C-G8Y", registration_id: `agent_reg_${"R".repeat(26)}`, expires_at: "2026-09-08T17:30:00.000Z",
       claim_expires_at: "2026-09-08T18:00:00.000Z", link_expired: true, registration_expired: false })) };
     const profile = { location: { service: "qa.army.cli", account: "profile-api-key" } as const,
       get: vi.fn(async () => undefined), set: vi.fn(), delete: vi.fn() };
@@ -681,7 +683,7 @@ describe("QA.army WorkOS agent registration command", () => {
       profile, undefined, agent, undefined, pending)).toBe(1);
     expect(JSON.parse(output[0]!)).toMatchObject({ authenticated: false, source: "none",
       pending_agent_claim: { link_expired: true, next: "qa-army auth agent-claim --new-link true" } });
-    pending.pendingStatus.mockResolvedValueOnce({ registration_id: `agent_reg_${"R".repeat(26)}`, expires_at: "2026-09-08T17:30:00.000Z",
+    pending.pendingStatus.mockResolvedValueOnce({ match_code: "12C-G8Y", registration_id: `agent_reg_${"R".repeat(26)}`, expires_at: "2026-09-08T17:30:00.000Z",
       claim_expires_at: "2026-09-08T18:00:00.000Z", link_expired: true, registration_expired: true });
     output.length = 0;
     expect(await runCli(["status"], {}, { out: (v) => output.push(v), error: vi.fn() }, fetch, undefined, undefined,

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { describe, expect, it, vi } from "vitest";
+import { agentMatchCode } from "../src/agent-match-code.js";
 import { EventEmitter } from "node:events";
 import {
   MacOsStdinVerificationUriOpener,
@@ -91,6 +92,7 @@ describe("one-link browser-approved agent authentication", () => {
       registration_id: registrationId,
       verification_uri_origin: "https://app.qa.army",
       verification_uri_path: "/auth/agent/claim",
+      match_code: agentMatchCode(attemptToken),
       expires_at: "2026-09-08T17:30:00.000Z",
     }]);
     expect(result).toEqual({
@@ -212,6 +214,7 @@ describe("relayable claim link for remote, CI and sandboxed agents (AO-1, AO-4)"
     expect(link).toMatchObject({
       status: "AWAITING_APPROVAL", registration_id: registrationId,
       verification_uri: `https://app.qa.army/auth/agent/claim?token=${attemptToken}`,
+      match_code: agentMatchCode(attemptToken),
       expires_at: "2026-09-08T17:30:00.000Z", claim_expires_at: "2026-09-08T18:00:00.000Z",
     });
     expect(JSON.stringify(link)).not.toContain(claimToken);
@@ -274,6 +277,7 @@ describe("relayable claim link for remote, CI and sandboxed agents (AO-1, AO-4)"
       const link = await command.newLink();
       expect(restartClaim).toHaveBeenCalledWith(expect.objectContaining({ claimToken }), "person@example.com");
       expect(link.verification_uri).toContain(fresh);
+      expect(link.match_code).toBe(agentMatchCode(fresh));
       vi.setSystemTime(new Date("2026-09-08T18:00:01.000Z"));
       await expect(command.newLink()).rejects.toThrow("registration expired");
     } finally { vi.useRealTimers(); }

@@ -13,6 +13,7 @@ import {
 import { openLinuxDesktopPortal } from "./linux-desktop-portal.js";
 import { PRODUCTION_AGENT_ENDPOINTS, type AgentEndpoints } from "./agent-endpoints.js";
 import { PollingClaimApprovalWaiter, type ClaimApprovalWaiter } from "./agent-claim-approval.js";
+import { agentMatchCode } from "./agent-match-code.js";
 import { NativePendingAgentClaimStore, type PendingAgentClaimStore } from "./agent-pending-claim.js";
 
 const qaUserIdPattern = /^usr_[a-f0-9]{32}$/;
@@ -22,6 +23,8 @@ export interface AgentAuthAwaitingApproval {
   readonly registration_id: string;
   readonly verification_uri_origin: string;
   readonly verification_uri_path: "/auth/agent/claim";
+  /** The claim page shows the same code, so the person can see the link is from this agent. */
+  readonly match_code: string;
   readonly expires_at: string;
 }
 
@@ -31,6 +34,7 @@ export interface AgentAuthClaimLink {
   readonly status: "AWAITING_APPROVAL";
   readonly registration_id: string;
   readonly verification_uri: string;
+  readonly match_code: string;
   readonly expires_at: string;
   readonly claim_expires_at: string;
   readonly next: string;
@@ -55,6 +59,7 @@ export interface AgentAuthCommand {
 
 export interface PendingClaimStatus {
   readonly registration_id: string;
+  readonly match_code: string;
   readonly expires_at: string;
   readonly claim_expires_at: string;
   readonly link_expired: boolean;
@@ -128,6 +133,7 @@ export class WorkosAgentAuthCommand implements AgentAuthCommand {
     if (!current) return undefined;
     return {
       registration_id: current.registration.registrationId,
+      match_code: matchCode(new URL(current.registration.verificationUri)),
       expires_at: current.registration.verificationExpiresAt,
       claim_expires_at: current.registration.claimExpiresAt,
       link_expired: Date.parse(current.registration.verificationExpiresAt) <= Date.now(),
@@ -337,9 +343,10 @@ function claimLink(registration: AgentRegistration, appOrigin: string): AgentAut
     status: "AWAITING_APPROVAL",
     registration_id: registration.registrationId,
     verification_uri: uri.toString(),
+    match_code: matchCode(uri),
     expires_at: registration.verificationExpiresAt,
     claim_expires_at: registration.claimExpiresAt,
-    next: "Send verification_uri to the claiming person, then run: qa-army auth agent-claim (waits until they approve in the browser, then signs in; safe to run again if interrupted). If expires_at passes first, run: qa-army auth agent-claim --new-link true",
+    next: "Send verification_uri and match_code to the claiming person and ask them to approve only if the page shows the same code. Then run: qa-army auth agent-claim (waits until they approve in the browser, then signs in; safe to run again if interrupted). If expires_at passes first, run: qa-army auth agent-claim --new-link true",
   };
 }
 
@@ -350,8 +357,13 @@ function awaitingReceipt(registration: AgentRegistration, appOrigin: string): Ag
     registration_id: registration.registrationId,
     verification_uri_origin: uri.origin,
     verification_uri_path: uri.pathname as "/auth/agent/claim",
+    match_code: matchCode(uri),
     expires_at: registration.verificationExpiresAt,
   };
+}
+
+function matchCode(uri: URL): string {
+  return agentMatchCode(uri.searchParams.get("token") ?? "");
 }
 
 function validatedVerificationUri(value: string, appOrigin: string = PRODUCTION_AGENT_ENDPOINTS.appOrigin): URL {
