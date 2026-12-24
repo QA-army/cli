@@ -18,10 +18,11 @@ QA.army Projects, Tests, cloud Runs, and live per-PR verification.
 2. If no credential is available, follow `https://qa.army/auth.md` and run
    `qa-army auth agent-register --email <login-email>`. It opens
    the claim link, waits for the user to approve it in the browser, and signs in.
-   There is no code to copy. When the user is not at
+   There is no code to copy. Show the user the printed `match_code` and ask them
+   to approve only if the page shows the same code. When the user is not at
    this machine (remote, CI or sandboxed agent), run
    `qa-army auth agent-register --email <login-email> --print-link`, send them the
-   printed `verification_uri`, then run `qa-army auth agent-claim`, which waits
+   printed `verification_uri` and `match_code`, then run `qa-army auth agent-claim`, which waits
    for their approval. If your shell stops the wait early, run it again. If `expires_at` passes first, `qa-army auth agent-claim
    --new-link true` prints a fresh link for the same registration.
 3. Run `qa-army capabilities --json` before assuming an operation exists.
