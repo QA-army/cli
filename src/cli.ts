@@ -214,7 +214,7 @@ export async function runCli(
       const result = await registration.registerAndClaim({
         loginHint: required(options, "--email"),
         productApiBaseUrl,
-        onAwaitingUserCode: (receipt) => io.out(JSON.stringify(receipt, null, 2)),
+        onAwaitingApproval: (receipt) => io.out(JSON.stringify(receipt, null, 2)),
       });
       io.out(JSON.stringify(result, null, 2));
       return 0;
@@ -327,7 +327,7 @@ async function authenticationStatus(
     ...(pending ? { pending_agent_claim: { ...pending, next: pending.registration_expired
       ? "qa-army auth agent-register --email <login-email> --print-link (the registration expired; this starts a new one)"
       : pending.link_expired
-        ? "qa-army auth agent-claim --new-link true" : "qa-army auth agent-claim (enter the relayed code)" } } : {}) }, null, 2));
+        ? "qa-army auth agent-claim --new-link true" : "qa-army auth agent-claim (waits for the browser approval)" } } : {}) }, null, 2));
   return source === "none" ? 1 : 0;
 }
 
@@ -1022,7 +1022,7 @@ function helpText(subject: readonly string[]): string {
     bugs: "Usage: qa-army bugs <list|show|triage|fix|settings> --project prj_... [--bug bug_...|KEY] [--action accept|ignore|snooze|mark_duplicate|resolve|reopen] [--request-key KEY]",
     prs: "Usage: qa-army prs <approval-links|list|get|cancel|rerun|promote|amend-intent|settings|configure|usage|watch|watch-update> --project prj_... | --verification prv_... | --integration int_... | --workspace wsp_... [--input JSON] [--test tst_... --group tgr_...] [--request-key KEY]. approval-links reads QA-observed PR review links and evidence, not approval or merge readiness. The QA.army GitHub App runs dynamic and regression suites on qualifying pull requests and posts the QA.army check; configure/list/get manage dynamic verification, amend-intent signs a Workspace owner Intent Amendment for a POLICY_BLOCKED verification, and watch/watch-update manage an existing GitHub deployment watch for regression Groups. Reruns may consume up to three new Runs; planning is included.",
     memories: "Usage: qa-army memories <questions|answer|list|create|update|approve|reject|archive|clear|settings|graph|summary|refresh-summary|code-map|sla|sla-update|ingest-signal|import|history> --project prj_... [--layer business|technical] [--input JSON] [--memory mem_... --version N] [--request-key KEY]",
-    auth: "Usage: qa-army auth <agent-register|agent-claim|status|logout> [options]. agent-register --email E opens the claim link here; add --print-link to print it for relay instead (remote, CI or sandboxed agents), then run agent-claim and enter the relayed code on stdin. agent-claim --new-link true issues a fresh link while the registration is still valid.",
+    auth: "Usage: qa-army auth <agent-register|agent-claim|status|logout> [options]. agent-register --email E opens the claim link here; add --print-link to print it for relay instead (remote, CI or sandboxed agents), then run agent-claim, which waits until the person approves in the browser and signs in with no code to copy. agent-claim --new-link true issues a fresh link while the registration is still valid.",
     setup: 'Usage: qa-army setup --app-url <url> --project-name <name> --input <SaveTestRequest-JSON> [--workspace wsp_...]',
     workspaces: "Usage: qa-army workspaces <list|create|get|update|archive|unarchive|delete|star|unstar> [options]\n\nRun `qa-army workspaces <action> --help` or `qa-army docs workspaces <action>` for flags.",
     projects: "Usage: qa-army projects <list|create|archive|unarchive|star|unstar|integrations|test-accounts|agent-email|agent-email-prepare> [options]\n\nRun `qa-army projects <action> --help` or `qa-army docs projects <action>` for flags.",

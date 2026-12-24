@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 import { spawn } from "node:child_process";
-import type { Readable } from "node:stream";
 import {
   NativeAgentCredentialStore,
   type AgentCredential,
@@ -13,13 +12,13 @@ import {
 } from "./workos-agent-registration.js";
 import { openLinuxDesktopPortal } from "./linux-desktop-portal.js";
 import { PRODUCTION_AGENT_ENDPOINTS, type AgentEndpoints } from "./agent-endpoints.js";
+import { PollingClaimApprovalWaiter, type ClaimApprovalWaiter } from "./agent-claim-approval.js";
 import { NativePendingAgentClaimStore, type PendingAgentClaimStore } from "./agent-pending-claim.js";
 
-const userCodePattern = /^[A-Z0-9]{4,8}(?:-[A-Z0-9]{4,8})?$/;
 const qaUserIdPattern = /^usr_[a-f0-9]{32}$/;
 
-export interface AgentAuthAwaitingUserCode {
-  readonly status: "AWAITING_USER_CODE";
+export interface AgentAuthAwaitingApproval {
+  readonly status: "AWAITING_APPROVAL";
   readonly registration_id: string;
   readonly verification_uri_origin: string;
   readonly verification_uri_path: "/auth/agent/claim";
@@ -27,9 +26,9 @@ export interface AgentAuthAwaitingUserCode {
 }
 
 /** Relayable form: the full claim link for a remote, CI or sandboxed agent to send to the
- * claiming person. The person signs in at the link and reads back a one-time code. */
+ * claiming person. The person signs in at the link and approves; there is no code to relay. */
 export interface AgentAuthClaimLink {
-  readonly status: "AWAITING_USER_CODE";
+  readonly status: "AWAITING_APPROVAL";
   readonly registration_id: string;
   readonly verification_uri: string;
   readonly expires_at: string;
@@ -50,7 +49,7 @@ export interface AgentAuthCommand {
   registerAndClaim(input: {
     readonly loginHint: string;
     readonly productApiBaseUrl: string;
-    readonly onAwaitingUserCode: (receipt: AgentAuthAwaitingUserCode) => void;
+    readonly onAwaitingApproval: (receipt: AgentAuthAwaitingApproval) => void;
   }): Promise<AgentAuthReceipt>;
 }
 
@@ -68,10 +67,6 @@ export interface PendingClaimCommand {
   discardPending?(): Promise<boolean>;
   newLink(): Promise<AgentAuthClaimLink>;
   complete(input: { readonly productApiBaseUrl: string }): Promise<AgentAuthReceipt>;
-}
-
-export interface SecretUserCodeReader {
-  read(): Promise<string>;
 }
 
 export interface VerificationUriOpener {
@@ -96,12 +91,16 @@ export class WorkosAgentAuthCommand implements AgentAuthCommand {
   constructor(
     private readonly workos: AgentRegistrationProtocol = new WorkosAgentRegistrationClient(),
     private readonly store: AgentCredentialStore = new NativeAgentCredentialStore(),
-    private readonly codeReader: SecretUserCodeReader = new HiddenStdinUserCodeReader(),
+    approvals?: ClaimApprovalWaiter,
     private readonly opener: VerificationUriOpener = new SystemVerificationUriOpener(),
     private readonly request: typeof fetch = fetch,
     private readonly pending: PendingAgentClaimStore = new NativePendingAgentClaimStore(),
     private readonly endpoints: AgentEndpoints = PRODUCTION_AGENT_ENDPOINTS,
-  ) {}
+  ) {
+    this.approvals = approvals ?? new PollingClaimApprovalWaiter(request, endpoints.apiOrigin);
+  }
+
+  private readonly approvals: ClaimApprovalWaiter;
 
   /** Register, keep the claim token only in the native keyring, and return the full link. */
   async start(input: { readonly loginHint: string }): Promise<AgentAuthClaimLink> {
@@ -152,7 +151,8 @@ export class WorkosAgentAuthCommand implements AgentAuthCommand {
     return claimLink(registration, this.endpoints.appOrigin);
   }
 
-  /** Read the relayed code once and finish the pending claim. Never replays completion. */
+  /** Wait for the approval and finish the pending claim. An interrupted wait can be run again;
+   * completion itself is never replayed. */
   async complete(input: { readonly productApiBaseUrl: string }): Promise<AgentAuthReceipt> {
     const productApiBaseUrl = validatedProductApiBaseUrl(input.productApiBaseUrl, this.endpoints.apiOrigin);
     const current = await this.pending.get();
@@ -176,8 +176,7 @@ export class WorkosAgentAuthCommand implements AgentAuthCommand {
       await this.dropPending(registrationId);
       throw new Error("An earlier claim completion was interrupted and cannot be replayed; run qa-army auth agent-register --print-link for a new link");
     }
-    const userCode = await this.codeReader.read();
-    if (!userCodePattern.test(userCode)) throw new Error("The one-time user code is invalid or expired");
+    const userCode = await this.approvals.wait(current.registration);
     await this.pending.set({ ...current, completionStarted: true });
     const receipt = await this.finish(current.registration, userCode, productApiBaseUrl);
     await this.dropPending(registrationId);
@@ -187,7 +186,7 @@ export class WorkosAgentAuthCommand implements AgentAuthCommand {
   async registerAndClaim(input: {
     readonly loginHint: string;
     readonly productApiBaseUrl: string;
-    readonly onAwaitingUserCode: (receipt: AgentAuthAwaitingUserCode) => void;
+    readonly onAwaitingApproval: (receipt: AgentAuthAwaitingApproval) => void;
   }): Promise<AgentAuthReceipt> {
     const productApiBaseUrl = validatedProductApiBaseUrl(input.productApiBaseUrl, this.endpoints.apiOrigin);
     await this.assertSlotFree();
@@ -197,10 +196,8 @@ export class WorkosAgentAuthCommand implements AgentAuthCommand {
     }
     const registration = await this.workos.register(input.loginHint);
     await this.opener.open(registration.verificationUri);
-    input.onAwaitingUserCode(awaitingReceipt(registration, this.endpoints.appOrigin));
-    const userCode = await this.codeReader.read();
-    if (!userCodePattern.test(userCode)) throw new Error("The one-time user code is invalid or expired");
-
+    input.onAwaitingApproval(awaitingReceipt(registration, this.endpoints.appOrigin));
+    const userCode = await this.approvals.wait(registration);
     return this.finish(registration, userCode, productApiBaseUrl);
   }
 
@@ -253,45 +250,6 @@ function validatedProductApiBaseUrl(value: string, apiOrigin: string): string {
     url.search || url.hash || url.username || url.password
   ) throw new Error("The QA.army Product API origin is invalid");
   return apiOrigin;
-}
-
-export class HiddenStdinUserCodeReader implements SecretUserCodeReader {
-  constructor(private readonly input: Readable & { isTTY?: boolean; isRaw?: boolean; setRawMode?: (mode: boolean) => unknown } = process.stdin) {}
-
-  async read(): Promise<string> {
-    const rawMode = Boolean(this.input.isTTY && this.input.setRawMode);
-    const priorRaw = Boolean(this.input.isRaw);
-    if (rawMode) this.input.setRawMode?.(true);
-    this.input.resume();
-    try {
-      return await new Promise<string>((resolve, reject) => {
-        let value = "";
-        const finish = (error?: Error) => {
-          this.input.off("data", onData);
-          this.input.off("end", onEnd);
-          this.input.off("error", onError);
-          if (error) reject(error);
-          else resolve(value.trim().toUpperCase());
-        };
-        const onEnd = () => finish();
-        const onError = () => finish(new Error("The one-time user code could not be read securely"));
-        const onData = (chunk: Buffer | string) => {
-          for (const character of String(chunk)) {
-            if (character === "\u0003") return finish(new Error("Agent authentication was cancelled"));
-            if (character === "\r" || character === "\n") return finish();
-            if (character === "\u007f" || character === "\b") value = value.slice(0, -1);
-            else if (value.length < 32 && /[A-Za-z0-9-]/.test(character)) value += character;
-          }
-        };
-        this.input.on("data", onData);
-        this.input.once("end", onEnd);
-        this.input.once("error", onError);
-      });
-    } finally {
-      if (rawMode) this.input.setRawMode?.(priorRaw);
-      this.input.pause();
-    }
-  }
 }
 
 export class SystemVerificationUriOpener implements VerificationUriOpener {
@@ -376,19 +334,19 @@ function launchStdinOnly(command: string, args: readonly string[]): StdinOnlyChi
 function claimLink(registration: AgentRegistration, appOrigin: string): AgentAuthClaimLink {
   const uri = validatedVerificationUri(registration.verificationUri, appOrigin);
   return {
-    status: "AWAITING_USER_CODE",
+    status: "AWAITING_APPROVAL",
     registration_id: registration.registrationId,
     verification_uri: uri.toString(),
     expires_at: registration.verificationExpiresAt,
     claim_expires_at: registration.claimExpiresAt,
-    next: "Send verification_uri to the claiming person, then run: qa-army auth agent-claim (reads the code they relay from stdin). If expires_at passes first, run: qa-army auth agent-claim --new-link true",
+    next: "Send verification_uri to the claiming person, then run: qa-army auth agent-claim (waits until they approve in the browser, then signs in; safe to run again if interrupted). If expires_at passes first, run: qa-army auth agent-claim --new-link true",
   };
 }
 
-function awaitingReceipt(registration: AgentRegistration, appOrigin: string): AgentAuthAwaitingUserCode {
+function awaitingReceipt(registration: AgentRegistration, appOrigin: string): AgentAuthAwaitingApproval {
   const uri = validatedVerificationUri(registration.verificationUri, appOrigin);
   return {
-    status: "AWAITING_USER_CODE",
+    status: "AWAITING_APPROVAL",
     registration_id: registration.registrationId,
     verification_uri_origin: uri.origin,
     verification_uri_path: uri.pathname as "/auth/agent/claim",

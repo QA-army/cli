@@ -606,9 +606,9 @@ describe("QA.army WorkOS agent registration command", () => {
     const registrationId = `agent_reg_${"R".repeat(26)}`;
     const qaUserId = `usr_${"1".repeat(32)}`;
     const command: AgentAuthCommand = {
-      registerAndClaim: vi.fn(async ({ onAwaitingUserCode }) => {
-        onAwaitingUserCode({
-          status: "AWAITING_USER_CODE",
+      registerAndClaim: vi.fn(async ({ onAwaitingApproval }) => {
+        onAwaitingApproval({
+          status: "AWAITING_APPROVAL",
           registration_id: registrationId,
           verification_uri_origin: "https://app.qa.army",
           verification_uri_path: "/auth/agent/claim",
@@ -637,7 +637,7 @@ describe("QA.army WorkOS agent registration command", () => {
       productApiBaseUrl: "https://api.qa.army",
     }));
     expect(output).toHaveLength(2);
-    expect(JSON.parse(output[0]!)).toMatchObject({ status: "AWAITING_USER_CODE", registration_id: registrationId });
+    expect(JSON.parse(output[0]!)).toMatchObject({ status: "AWAITING_APPROVAL", registration_id: registrationId });
     expect(JSON.parse(output[1]!)).toMatchObject({ status: "AUTHENTICATED", qa_user_id: qaUserId });
     expect(output.join("\n")).not.toMatch(/cla_tkn_|clm_|BCDF-GHJK|header\.payload\.signature|access\.payload\.signature/);
   });
@@ -645,7 +645,7 @@ describe("QA.army WorkOS agent registration command", () => {
   it("routes --print-link to the relayable two-step claim and agent-claim to completion (AO-1)", async () => {
     const registrationId = `agent_reg_${"R".repeat(26)}`;
     const qaUserId = `usr_${"1".repeat(32)}`;
-    const link = { status: "AWAITING_USER_CODE", registration_id: registrationId,
+    const link = { status: "AWAITING_APPROVAL", registration_id: registrationId,
       verification_uri: "https://app.qa.army/auth/agent/claim?token=cat_" + "A".repeat(24),
       expires_at: "2026-09-08T17:30:00.000Z", claim_expires_at: "2026-09-08T18:00:00.000Z", next: "x" } as const;
     const pending = { start: vi.fn(async () => link), newLink: vi.fn(async () => link), complete: vi.fn(async () => ({
