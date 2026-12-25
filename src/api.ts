@@ -157,6 +157,8 @@ export class VenkatApi {
       ? parseRunList(payload, new URL(url).searchParams.get("trigger"), this.appOrigin)
       : path.includes("/events?")
       ? parseWatch(payload, this.appOrigin)
+      : path.endsWith("/share-links")
+      ? payload
       : path === "/v1/runs" || path.startsWith("/v1/runs/")
       ? parseRun(record(payload).run, this.appOrigin)
       : payload;

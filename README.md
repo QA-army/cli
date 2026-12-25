@@ -232,6 +232,7 @@ second credential is needed for the claimed agent's Test management workflow.
 | Run saved Test | `tests run --test tst_... --wait` |
 | Inspect result/events | `runs get --run run_...` / `runs watch --run run_...` |
 | Inspect finalized evidence | `runs evidence --run run_...` |
+| Share a Run / turn the link off | `runs share --run run_...` / `runs unshare --link shl_...` |
 
 Group create/update input is `{ "name": "Onboarding", "description": null }`.
 To move or enable/disable a Test, get its latest version, then submit its **full

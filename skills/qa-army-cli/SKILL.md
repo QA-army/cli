@@ -187,6 +187,10 @@ inline SHA-256 verified text/JSON inspection, and
 integrity-verified bytes. Signed access URLs must never enter logs or reports.
 MCP provides `runs.evidence`; use CLI for artifact downloads.
 
+`runs share --run <runId> [--days 1-30]` creates a link that opens one Run
+without signing in. Anyone with the link can view that Run, so create one only
+when the user asks to share it. `runs unshare --link <shareLinkId>` turns it off.
+
 `groups run` (and `tests run --group`) takes explicit Project/Group IDs, a stable
 `--request-key` and `--input` JSON containing `selection` (1–20 `{test_id,
 version}` entries). Each enabled selected Test creates a normal Run; explain

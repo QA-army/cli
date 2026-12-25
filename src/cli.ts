@@ -36,7 +36,7 @@ const supportedCommands = [
   "members list", "invitations create",
   "groups list", "groups get", "groups create", "groups update", "groups run", "groups add-test", "groups remove-test",
   "tests list", "tests get", "tests create", "tests update", "tests archive", "tests delete", "tests handoff-preview", "tests handoff-mappings", "tests schedules", "tests schedule", "tests schedule-set", "tests schedule-clear", "tests run", "tests run --group", "tests run --project", "tests run --integration", "tests run --parallel",
-  "runs list", "runs create", "runs get", "runs start", "runs watch", "runs wait", "runs cancel", "runs evidence",
+  "runs list", "runs create", "runs get", "runs start", "runs watch", "runs wait", "runs cancel", "runs evidence", "runs share", "runs unshare",
   "screen-graph crawl", "screen-graph get", "screen-graph journeys",
   "tests run --platform",
   "evidence open", "evidence download",
@@ -73,7 +73,7 @@ const apiActions: Readonly<Record<string, readonly string[]>> = {
   groups: ["list", "get", "create", "update", "run", "add-test", "remove-test"],
   tests: ["list", "get", "create", "update", "archive", "delete", "handoff-preview", "handoff-mappings", "schedules", "schedule", "schedule-set", "schedule-clear", "run"],
   evidence: ["open", "download"],
-  runs: ["list", "create", "get", "start", "watch", "wait", "cancel", "evidence"],
+  runs: ["list", "create", "get", "start", "watch", "wait", "cancel", "evidence", "share", "unshare"],
   signals: ["send", "list"],
   bugs: ["list", "show", "triage", "fix", "settings"],
 };
@@ -937,6 +937,13 @@ async function execute(
       );
     }
     case "runs.cancel": onlyFlags(flags, ["--run"]); return api.cancel(rawId(flags, "--run", "run"));
+    case "runs.share": {
+      onlyFlags(flags, ["--run", "--days"]);
+      const days = flags.get("--days");
+      return api.operation(`/v1/runs/${id(flags, "--run", "run")}/share-links`, "POST",
+        days === undefined ? {} : { expires_in_days: positiveInteger(days, "--days", 30) });
+    }
+    case "runs.unshare": onlyFlags(flags, ["--link"]); return api.operation(`/v1/share-links/${id(flags, "--link", "shl")}`, "DELETE");
     default: throw new Error(`Unknown command: ${resource} ${action}`);
   }
 }
@@ -1028,7 +1035,7 @@ function helpText(subject: readonly string[]): string {
     projects: "Usage: qa-army projects <list|create|archive|unarchive|star|unstar|integrations|test-accounts|agent-email|agent-email-prepare> [options]\n\nRun `qa-army projects <action> --help` or `qa-army docs projects <action>` for flags.",
     groups: "Usage: qa-army groups <list|get|create|update|run|add-test|remove-test> [options]\n\nRun `qa-army groups <action> --help` or `qa-army docs groups <action>` for flags.",
     tests: "Usage: qa-army tests <list|get|create|update|archive|delete|handoff-preview|handoff-mappings|schedules|schedule|schedule-set|schedule-clear|run> [options]\n\n--platform on tests create and tests run --test is web, ios, android, desktop, or mac. The server applies plan and runner checks. Run `qa-army tests <action> --help` for flags.",
-    runs: "Usage: qa-army runs <list|create|get|start|watch|wait|cancel|evidence> [options]\n\nruns create accepts --platform web|ios|android|desktop|mac. The server applies plan and runner checks. Run `qa-army runs <action> --help` for flags.",
+    runs: "Usage: qa-army runs <list|create|get|start|watch|wait|cancel|evidence|share|unshare> [options]\n\nruns create accepts --platform web|ios|android|desktop|mac. The server applies plan and runner checks. Run `qa-army runs <action> --help` for flags.",
     "screen-graph": "Usage: qa-army screen-graph <crawl|get|journeys> [options]\n\nRelease validation pending. v0 crawls one public https URL for a web Project. Depth is 0-4 and the page budget is 1-12. A crawl is not a metered Test Run. Run `qa-army screen-graph <action> --help` for flags.",
     evidence: "Usage: qa-army evidence <open|download> --evidence evd_... [--output <new-file>]\n\nRun `qa-army evidence <action> --help` or `qa-army docs evidence <action>` for flags.",
     "api-keys": "Usage: qa-army api-keys <list|create|revoke> [options]",
@@ -1282,6 +1289,21 @@ const subcommandDocs: Readonly<Record<string, SubcommandDoc>> = {
       "qa-army runs evidence --run run_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --open evd_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb --json",
     ],
   },
+  "runs share": {
+    usage: "qa-army runs share --run run_... [--days N]",
+    summary: "Create a link that opens one Run without signing in. Anyone with the link can view the Run until it expires or is turned off.",
+    flags: [
+      "--run run_...  Run ID (required)",
+      "--days N       Days until the link expires (1-30, default 30)",
+    ],
+    examples: ["qa-army runs share --run run_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --days 7 --json"],
+  },
+  "runs unshare": {
+    usage: "qa-army runs unshare --link shl_...",
+    summary: "Turn off a share link now. Use the share_link_id that runs share returned.",
+    flags: ["--link shl_...  Share link ID (required)"],
+    examples: ["qa-army runs unshare --link shl_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --json"],
+  },
   "runs create": {
     usage: "qa-army runs create --test tst_... [--platform web|ios|android|desktop|mac]",
     summary: "Create a Run for one saved Test. --platform must match the Test. The server applies plan and runner checks. ios, android, desktop, and mac currently return platform runner not yet available.",
@@ -1396,15 +1418,15 @@ function required(flags: ReadonlyMap<string, string>, name: string) {
   return value;
 }
 
-function rawId(flags: ReadonlyMap<string, string>, name: string, prefix: "wsp" | "prj" | "tgr" | "tst" | "run" | "key" | "mem" | "nbd" | "prv" | "int" | "evd" | "per" | "bug") {
+function rawId(flags: ReadonlyMap<string, string>, name: string, prefix: "wsp" | "prj" | "tgr" | "tst" | "run" | "key" | "mem" | "nbd" | "prv" | "int" | "evd" | "per" | "bug" | "shl") {
   return validateId(required(flags, name), prefix, name);
 }
 
-function id(flags: ReadonlyMap<string, string>, name: string, prefix: "wsp" | "prj" | "tgr" | "tst" | "run" | "key" | "mem" | "nbd" | "prv" | "int" | "evd" | "per" | "bug") {
+function id(flags: ReadonlyMap<string, string>, name: string, prefix: "wsp" | "prj" | "tgr" | "tst" | "run" | "key" | "mem" | "nbd" | "prv" | "int" | "evd" | "per" | "bug" | "shl") {
   return encodeURIComponent(rawId(flags, name, prefix));
 }
 
-function validateId(value: string, prefix: "wsp" | "prj" | "tgr" | "tst" | "run" | "key" | "mem" | "nbd" | "prv" | "int" | "evd" | "per" | "bug", label: string) {
+function validateId(value: string, prefix: "wsp" | "prj" | "tgr" | "tst" | "run" | "key" | "mem" | "nbd" | "prv" | "int" | "evd" | "per" | "bug" | "shl", label: string) {
   if (!new RegExp(`^${prefix}_[a-f0-9]{32}$`).test(value)) throw new Error(`${label} is invalid`);
   return value;
 }
