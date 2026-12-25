@@ -163,7 +163,10 @@ Use `groups list/create/get/update` for native Test Groups and
 `tests handoff-preview --test <testId> [--source-test <sourceTestId>]` and
 `tests handoff-mappings --test <testId>` to preview and inspect 1-hop verified
 step reuse (consuming zero Runs), and `runs get --run <runId>` to inspect any
-recorded `handoff` receipt. Move a Test or
+recorded `handoff` receipt. Use `tests schedule-set --test <testId> --every-minutes N`
+to repeat a Test, `tests schedules --project <projectId>` to list schedules and
+`tests schedule-clear --test <testId>` to stop one. The first scheduled Run starts
+one interval after you set it. Move a Test or
 change its enabled state with the current version and full `tests update`
 definition, preserving steps, settings and journey metadata. Use
 `tests list --include-archived --group <groupId> --limit <n> --before <ts>` for
