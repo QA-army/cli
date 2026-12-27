@@ -1086,6 +1086,10 @@ describe("concurrent Project and Regression Suite trigger (tests run --project -
       { id: `tst_${"f".repeat(32)}`, project_id: projectId, group_id: groupIds[0]!, group_ids: [groupIds[0]!], enabled: false, version: 2 },
     ];
 
+    let inFlightPreflights = 0;
+    let peakConcurrentPreflights = 0;
+    let inFlightCreates = 0;
+    let peakConcurrentCreates = 0;
     let inFlightStarts = 0;
     let peakConcurrentStarts = 0;
     let releaseStarts!: () => void;
@@ -1109,11 +1113,19 @@ describe("concurrent Project and Regression Suite trigger (tests run --project -
       }
       const testMatch = url.match(/\/v1\/tests\/(tst_[a-f0-9]{32})$/);
       if (testMatch && method === "GET") {
+        inFlightPreflights += 1;
+        peakConcurrentPreflights = Math.max(peakConcurrentPreflights, inFlightPreflights);
+        await Promise.resolve();
+        inFlightPreflights -= 1;
         const found = activeTests.find((t) => t.id === testMatch[1]!);
         if (!found) return json({ error: { message: "Not found" } }, 404);
         return json({ test: found });
       }
       if (url.endsWith("/v1/runs") && method === "POST") {
+        inFlightCreates += 1;
+        peakConcurrentCreates = Math.max(peakConcurrentCreates, inFlightCreates);
+        await Promise.resolve();
+        inFlightCreates -= 1;
         const body = JSON.parse(String(init?.body)) as { test_id: string };
         const found = activeTests.find((t) => t.id === body.test_id)!;
         const idx = activeTests.indexOf(found);
@@ -1182,6 +1194,8 @@ describe("concurrent Project and Regression Suite trigger (tests run --project -
     );
     expect(err).toEqual([]);
     expect(exitCode).toBe(0);
+    expect(peakConcurrentPreflights).toBe(15);
+    expect(peakConcurrentCreates).toBe(8);
     expect(peakConcurrentStarts).toBe(15);
     const parsed = JSON.parse(out[0]!);
     expect(parsed.command_status).toBe("COMPLETED");
