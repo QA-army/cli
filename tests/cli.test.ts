@@ -1394,4 +1394,100 @@ describe("concurrent Project and Regression Suite trigger (tests run --project -
     expect(JSON.parse(calls[5]!.body!).native_target).toEqual({ build_id: buildId, profile_id: "desktop-macos-arm64" });
     expect(JSON.stringify(out)).not.toContain("FAKE_SECRET_P8_BODY");
   });
+
+  it("rejects mixed-case, separator-variant, nested, and service_account credential fields in builds import before any HTTP call", async () => {
+    const projectId = `prj_${"9".repeat(32)}`;
+    const secretValue = "s3cretTopSecretCredentialValue123";
+    const calls: { url: string; method: string; body?: string }[] = [];
+    const request = vi.fn<typeof fetch>(async (url, init) => {
+      calls.push({
+        url: String(url),
+        method: String(init?.method ?? "GET"),
+        ...(typeof init?.body === "string" ? { body: init.body } : {}),
+      });
+      return new Response(JSON.stringify({ build: { id: `nbd_${"9".repeat(32)}` } }), { status: 201 });
+    });
+    const env = { QA_ARMY_ACCESS_TOKEN: "tok" };
+
+    const forbiddenFields = [
+      // PascalCase and SCREAMING_SNAKE_CASE variants of original denylist
+      "ApiKey", "API_KEY", "api-key", "apikey", "APIKEY",
+      "Secret", "SECRET", "client_secret", "clientSecret",
+      "P8", "p8_key", "p8Key", "ascP8",
+      "PrivateKey", "PRIVATE_KEY", "private-key", "privatekey",
+      "Token", "TOKEN", "access_token", "accessToken", "bearer_token",
+      "BinaryDownloadUri", "BINARY_DOWNLOAD_URI", "binary-download-uri",
+      "DownloadUrl", "DOWNLOAD_URL", "download-url", "download_uri",
+      "SignedUrl", "SIGNED_URL", "signed-url", "presignedUrl",
+      // Service account and additional credential field names
+      "service_account", "serviceAccount", "ServiceAccount", "SERVICE_ACCOUNT", "service-account", "serviceaccount", "service_account_json",
+      "password", "Password", "PASSWORD", "passwd", "passphrase",
+      "credential", "Credential", "credentials", "CREDENTIALS",
+      "authorization", "Authorization",
+    ];
+
+    for (const field of forbiddenFields) {
+      for (const value of [secretValue, null]) {
+        const out: string[] = [];
+        const err: string[] = [];
+        const io = { out: (s: string) => out.push(s), error: (s: string) => err.push(s) };
+        const code = await runCli([
+          "builds", "import", "--project", projectId,
+          "--request-key", "import-secret-check-1",
+          "--input", JSON.stringify({ source: "firebase_app_distribution", platform: "android", build_id: "b123", [field]: value }),
+        ], env, io, request);
+        expect(code, `expected field "${field}" (value=${String(value)}) to be rejected`).toBe(1);
+        expect(err.join("\n")).toContain(`Field "${field}" must never be passed to builds import`);
+        expect(out.join("\n") + err.join("\n")).not.toContain(secretValue);
+      }
+    }
+
+    // Nested objects and arrays containing credential fields must also fail closed.
+    for (const payload of [
+      { source: "firebase_app_distribution", metadata: { service_account: secretValue } },
+      { source: "apple_testflight", nested: [{ ApiKey: secretValue }] },
+    ]) {
+      const out: string[] = [];
+      const err: string[] = [];
+      const io = { out: (s: string) => out.push(s), error: (s: string) => err.push(s) };
+      const code = await runCli([
+        "builds", "import", "--project", projectId,
+        "--request-key", "import-nested-secret-1",
+        "--input", JSON.stringify(payload),
+      ], env, io, request);
+      expect(code).toBe(1);
+      expect(out.join("\n") + err.join("\n")).not.toContain(secretValue);
+    }
+
+    expect(request).not.toHaveBeenCalled();
+
+    // Legitimate build import fields (including ones containing "p8" as part of a word like "app8") must still succeed.
+    const cleanBody = {
+      source: "firebase_app_distribution",
+      platform: "android",
+      build_id: "rel-42",
+      app_id: "1:1234567890:android:abcdef",
+      project_id: projectId,
+      project_number: "1234567890",
+      display_version: "1.2.3",
+      build_version: "42",
+      version: "1.2.3",
+      release_notes: "Includes app8 compatibility fix",
+      app8: "benign-field-not-p8",
+    };
+    const out: string[] = [];
+    const err: string[] = [];
+    const io = { out: (s: string) => out.push(s), error: (s: string) => err.push(s) };
+    const code = await runCli([
+      "builds", "import", "--project", projectId,
+      "--request-key", "import-clean-fields-1",
+      "--input", JSON.stringify(cleanBody),
+    ], env, io, request);
+    expect(code).toBe(0);
+    expect(err).toEqual([]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe(`https://api.qa.army/v1/projects/${projectId}/builds/import`);
+    expect(calls[0]!.method).toBe("POST");
+    expect(JSON.parse(calls[0]!.body!)).toEqual(cleanBody);
+  });
 });

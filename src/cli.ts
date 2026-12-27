@@ -97,10 +97,11 @@ export async function runCli(
   pendingClaim?: PendingClaimCommand,
 ): Promise<number> {
   try {
-    if (args.includes("--api-key")) {
+    const normalizedFlag = (arg: string) => arg.split("=")[0]?.toLowerCase() ?? "";
+    if (args.some((arg) => normalizedFlag(arg) === "--api-key")) {
       throw new Error("API keys must not be provided in process arguments; use WorkOS agent registration or secret injection");
     }
-    if (args.some((arg) => ["--secret", "--p8", "--private-key", "--service-account", "--token"].includes(arg))) {
+    if (args.some((arg) => ["--secret", "--p8", "--private-key", "--service-account", "--token"].includes(normalizedFlag(arg)))) {
       throw new Error("Build-source credentials must not be provided in process arguments; use --secret-env");
     }
     if (args.length === 1 && ["-V", "--version"].includes(args[0]!)) {
@@ -631,29 +632,14 @@ async function execute(
             ...(flags.has("--build-version") ? { build_version: required(flags, "--build-version") } : {}),
             ...(flags.has("--platform") ? { platform: required(flags, "--platform") } : {}),
           };
+      const forbidden = findForbiddenBuildImportField(rawBody);
+      if (forbidden) throw new Error(`Field "${forbidden}" must never be passed to builds import`);
       const source = rawBody.source;
       if (source !== "firebase_app_distribution" && source !== "apple_testflight") {
         throw new Error("--source must be firebase_app_distribution or apple_testflight");
       }
       if (rawBody.platform !== undefined && !["ios", "android", "desktop"].includes(String(rawBody.platform))) {
         throw new Error("--platform must be ios, android, or desktop");
-      }
-      for (const forbidden of [
-        "api_key",
-        "apiKey",
-        "secret",
-        "p8",
-        "private_key",
-        "privateKey",
-        "token",
-        "binary_download_uri",
-        "binaryDownloadUri",
-        "download_url",
-        "downloadUrl",
-        "signed_url",
-        "signedUrl",
-      ]) {
-        if (forbidden in rawBody) throw new Error(`Field "${forbidden}" must never be passed to builds import`);
       }
       return api.operation(`/v1/projects/${id(flags, "--project", "prj")}/builds/import`, "POST", rawBody, undefined, key);
     }
@@ -1464,6 +1450,58 @@ function optionalCursor(flags: ReadonlyMap<string, string>) {
   const parsed = Number(raw);
   if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > 1_000_000_000) throw new Error("--after is invalid");
   return parsed;
+}
+
+const FORBIDDEN_BUILD_IMPORT_TOKENS = new Set(["p8"]);
+
+const FORBIDDEN_BUILD_IMPORT_SUBSTRINGS = [
+  "apikey",
+  "secret",
+  "p8key",
+  "privatekey",
+  "token",
+  "password",
+  "passwd",
+  "passphrase",
+  "credential",
+  "authorization",
+  "serviceaccount",
+  "binarydownloaduri",
+  "binarydownloadurl",
+  "downloadurl",
+  "downloaduri",
+  "signedurl",
+  "signeduri",
+] as const;
+
+function isForbiddenBuildImportField(name: string): boolean {
+  const normalized = name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (!normalized) return false;
+  if (FORBIDDEN_BUILD_IMPORT_SUBSTRINGS.some((term) => normalized.includes(term))) return true;
+  const tokens = name
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  return tokens.some((token) => FORBIDDEN_BUILD_IMPORT_TOKENS.has(token));
+}
+
+function findForbiddenBuildImportField(value: unknown): string | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findForbiddenBuildImportField(item);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  for (const [field, nested] of Object.entries(value)) {
+    if (isForbiddenBuildImportField(field)) return field;
+    const found = findForbiddenBuildImportField(nested);
+    if (found) return found;
+  }
+  return undefined;
 }
 
 function jsonObject(value: string): Record<string, unknown> {
