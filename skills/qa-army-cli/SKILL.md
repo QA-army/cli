@@ -231,7 +231,7 @@ qa-army builds import --project prj_... --source firebase_app_distribution --app
 | --- | --- | --- | --- | --- | --- | --- |
 | Free | $0 (no card) | 100/mo (renews monthly) | 10 | 2 | Uncapped | 30 days |
 | Hobby | $39/month ($390/year) | 150/month | Unlimited | 2 | Uncapped | 90 days |
-| Startup | $149/month ($1,490/year) | 750/month | Unlimited | 5 | Uncapped | 180 days |
+| Startup | $249/month ($2,490/year) list; $149/month launch offer locked 12 mo (first 20 teams, monthly billing) | 750/month | Unlimited | 5 | Uncapped | 180 days |
 | Boost | $499/month ($4,990/year) | 3,000/month | Unlimited | 15 | Uncapped | 365 days |
 
 Authoring and editing saved Tests do not consume Runs. Never exhaust the remaining allowance automatically without an explicit Run request. Free is $0 with 10 Tests and 100 Cloud Runs/mo (renews monthly). Web, mobile, desktop, and Mac are on every plan. For more capacity, Upgrade or Get started.
