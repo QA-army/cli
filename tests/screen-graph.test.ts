@@ -134,19 +134,27 @@ describe("screen graph", () => {
 
   it("polls a running crawl until it completes and fails a failed crawl", async () => {
     let now = 0;
-    const runtime = { now: () => now, sleep: async (ms: number) => { now += ms; } };
+    const sleeps: number[] = [];
+    const runtime = { now: () => now, sleep: async (ms: number) => { sleeps.push(ms); now += ms; } };
     let polls = 0;
     const request = vi.fn<typeof fetch>(async (_input, init) => {
       if (init?.method === "POST") return envelope("RUNNING");
       polls += 1;
-      return envelope(polls < 2 ? "RUNNING" : "COMPLETED");
+      if (polls === 3) {
+        return new Response(JSON.stringify({ code: "rate_limited", title: "Slow down" }), {
+          status: 429,
+          headers: { "content-type": "application/json", "retry-after": "4" },
+        });
+      }
+      return envelope(polls < 5 ? "RUNNING" : "COMPLETED");
     });
     const streams = io();
     expect(await runCli(
-      ["screen-graph", "crawl", "https://www.qa.army/", "--project", projectId, "--wait", "--timeout", "10000", "--interval", "100"],
+      ["screen-graph", "crawl", "https://www.qa.army/", "--project", projectId, "--wait", "--timeout", "30000", "--interval", "1000"],
       environment, streams.cli, request, undefined, runtime,
     )).toBe(0);
-    expect(request).toHaveBeenCalledTimes(3);
+    expect(request).toHaveBeenCalledTimes(6);
+    expect(sleeps).toEqual([1000, 2000, 4000, 3000]);
     expect(streams.output[0]).toContain("COMPLETED");
 
     const failed = vi.fn<typeof fetch>(async () => envelope("FAILED"));
