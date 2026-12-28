@@ -156,17 +156,18 @@ async function waitForTerminal(
   timeoutMs: number,
   initialIntervalMs: number,
 ): Promise<ParsedGraph> {
-  const startedAt = runtime.now();
-  let intervalMs = initialIntervalMs;
-  while (true) {
-    const { graph } = parseEnvelope(await api.operation(`/v1/screen-graphs/${encodeURIComponent(graphId)}`));
-    if (graph.id !== graphId) throw new Error(invalidGraph);
-    if (graph.status !== "RUNNING") return graph;
-    const elapsed = runtime.now() - startedAt;
-    if (elapsed >= timeoutMs) throw new Error(`Screen graph wait timed out after ${timeoutMs}ms`);
-    await runtime.sleep(Math.min(intervalMs, timeoutMs - elapsed));
-    intervalMs = Math.min(intervalMs * 2, 30_000);
-  }
+  return api.pollUntil(
+    async () => {
+      const { graph } = parseEnvelope(await api.operation(`/v1/screen-graphs/${encodeURIComponent(graphId)}`));
+      if (graph.id !== graphId) throw new Error(invalidGraph);
+      return graph;
+    },
+    (graph) => graph.status !== "RUNNING",
+    timeoutMs,
+    initialIntervalMs,
+    `Screen graph wait timed out after ${timeoutMs}ms`,
+    runtime,
+  );
 }
 
 function emitGraph(

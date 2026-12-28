@@ -55,7 +55,37 @@ const defaultCommandRuntime: CommandRuntime = {
   sleep: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
 };
 
+const BASE_POLL_CAP_MS = 3_000;
+const MAX_POLL_CAP_MS = 30_000;
+const POLL_STEP_PER_WAIT_MS = 1_000;
+
+export function pollCapMs(activeWaits: number, initialIntervalMs: number): number {
+  const concurrencyCap = Math.min(
+    MAX_POLL_CAP_MS,
+    Math.max(BASE_POLL_CAP_MS, Math.max(1, activeWaits) * POLL_STEP_PER_WAIT_MS),
+  );
+  return Math.max(initialIntervalMs, concurrencyCap);
+}
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly retryAfterMs: number | undefined = undefined,
+    readonly code?: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+export const ApiHttpError = ApiError;
+export type ApiHttpError = ApiError;
+
 export class VenkatApi {
+  private activeWaits = 0;
+  private rateLimitUntil = 0;
+
   constructor(
     private readonly baseUrl: string,
     private readonly credential: string | ApiAccessTokenProvider,
@@ -94,15 +124,76 @@ export class VenkatApi {
   }
 
   async wait(runId: string, timeoutMs = 15 * 60_000, initialIntervalMs = 1_000): Promise<RunReceipt> {
-    const startedAt = this.commandRuntime.now();
+    return this.pollUntil(
+      () => this.get(runId),
+      (run) => terminalRun(run.status),
+      timeoutMs,
+      initialIntervalMs,
+      `QA.army Run wait timed out after ${timeoutMs}ms`,
+    );
+  }
+
+  async pollUntil<T>(
+    poll: () => Promise<T>,
+    isTerminal: (value: T) => boolean,
+    timeoutMs: number,
+    initialIntervalMs: number,
+    timeoutMessage: string,
+    runtime: CommandRuntime = this.commandRuntime,
+  ): Promise<T> {
+    const startedAt = runtime.now();
     let intervalMs = initialIntervalMs;
-    while (true) {
-      const run = await this.get(runId);
-      if (terminalRun(run.status)) return run;
-      const elapsed = this.commandRuntime.now() - startedAt;
-      if (elapsed >= timeoutMs) throw new Error(`QA.army Run wait timed out after ${timeoutMs}ms`);
-      await this.commandRuntime.sleep(Math.min(intervalMs, timeoutMs - elapsed));
-      intervalMs = Math.min(intervalMs * 2, 30_000);
+    let rateLimitBackoffMs = 0;
+    const shareRateLimit = runtime === this.commandRuntime;
+    this.activeWaits += 1;
+    try {
+      while (true) {
+        while (shareRateLimit && this.rateLimitUntil > 0) {
+          const now = runtime.now();
+          const cooldownMs = this.rateLimitUntil - now;
+          if (cooldownMs <= 0) break;
+          const remaining = timeoutMs - (now - startedAt);
+          if (remaining <= 0 || cooldownMs > remaining) {
+            throw new Error(timeoutMessage);
+          }
+          await runtime.sleep(cooldownMs);
+          if (runtime.now() <= now) break;
+        }
+        let value: T;
+        try {
+          value = await poll();
+        } catch (error) {
+          if (!(error instanceof ApiHttpError) || error.status !== 429) throw error;
+          const now = runtime.now();
+          const remaining = timeoutMs - (now - startedAt);
+          if (remaining <= 0) throw new Error(timeoutMessage);
+          const capMs = pollCapMs(this.activeWaits, initialIntervalMs);
+          let delayMs: number;
+          if (error.retryAfterMs !== undefined) {
+            if (error.retryAfterMs > remaining) throw error;
+            delayMs = error.retryAfterMs > 0 ? error.retryAfterMs : Math.min(initialIntervalMs, remaining);
+          } else {
+            delayMs = rateLimitBackoffMs > 0 ? rateLimitBackoffMs : Math.max(intervalMs, capMs);
+            rateLimitBackoffMs = Math.min(delayMs * 2, MAX_POLL_CAP_MS);
+            delayMs = Math.min(delayMs, remaining);
+          }
+          if (shareRateLimit) {
+            this.rateLimitUntil = Math.max(this.rateLimitUntil, now + delayMs);
+          }
+          await runtime.sleep(delayMs);
+          continue;
+        }
+        rateLimitBackoffMs = 0;
+        if (isTerminal(value)) return value;
+        const elapsed = runtime.now() - startedAt;
+        if (elapsed >= timeoutMs) throw new Error(timeoutMessage);
+        const capMs = pollCapMs(this.activeWaits, initialIntervalMs);
+        const sleepMs = Math.min(intervalMs, capMs, timeoutMs - elapsed);
+        await runtime.sleep(sleepMs);
+        intervalMs = Math.min(intervalMs * 2, capMs);
+      }
+    } finally {
+      this.activeWaits -= 1;
     }
   }
 
@@ -179,25 +270,15 @@ export class VenkatApi {
   }
 }
 
-export class ApiError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-    readonly retryAfterMs?: number,
-    readonly code?: string,
-  ) {
-    super(message);
-    this.name = "ApiError";
-  }
-}
-
 function parseRetryAfterMs(header: string | null): number | undefined {
   if (!header) return undefined;
   const trimmed = header.trim();
   if (!trimmed) return undefined;
   if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
     const seconds = Number(trimmed);
-    return Number.isFinite(seconds) ? Math.max(0, Math.ceil(seconds * 1000)) : undefined;
+    if (!Number.isFinite(seconds)) return Number.MAX_SAFE_INTEGER;
+    const ms = Math.max(0, Math.ceil(seconds * 1_000));
+    return Number.isSafeInteger(ms) ? ms : Number.MAX_SAFE_INTEGER;
   }
   const parsedDate = Date.parse(trimmed);
   if (!Number.isNaN(parsedDate)) {

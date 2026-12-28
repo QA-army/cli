@@ -273,25 +273,79 @@ describe("QA.army public CLI contract", () => {
     const runId = `run_${"1".repeat(32)}`;
     let elapsed = 0;
     let reads = 0;
+    const sleeps: number[] = [];
     const request = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
       if (url.includes("/v1/runs?")) return json({ runs: [runObject("PASSED")], next_before: null });
       reads += 1;
-      return response(reads === 1 ? "RUNNING" : "PASSED");
+      if (reads === 3) {
+        return new Response(JSON.stringify({ code: "rate_limited", title: "Slow down" }), {
+          status: 429,
+          headers: { "content-type": "application/json", "retry-after": "5" },
+        });
+      }
+      return response(reads < 5 ? "RUNNING" : "PASSED");
     });
     const runtime = {
       now: () => elapsed,
-      sleep: async (milliseconds: number) => { elapsed += milliseconds; },
+      sleep: async (milliseconds: number) => {
+        sleeps.push(milliseconds);
+        elapsed += milliseconds;
+      },
     };
     const environment = { QA_ARMY_API_URL: "https://api.qa.army/v1", QA_ARMY_ACCESS_TOKEN: "token" };
     const output: string[] = [];
     const io = { out: (value: string) => output.push(value), error: vi.fn() };
 
     expect(await runCli(["runs", "list", "--test", `tst_${"4".repeat(32)}`, "--limit", "20"], environment, io, request, undefined, runtime)).toBe(0);
-    expect(await runCli(["runs", "wait", "--run", runId, "--timeout", "5000", "--interval", "100"], environment, io, request, undefined, runtime)).toBe(0);
+    expect(await runCli(["runs", "wait", "--run", runId, "--timeout", "30000", "--interval", "1000"], environment, io, request, undefined, runtime)).toBe(0);
     expect(String(request.mock.calls[0]?.[0])).toContain(`/v1/runs?test_id=tst_${"4".repeat(32)}&limit=20`);
     expect(new URL(String(request.mock.calls[0]?.[0])).searchParams.has("trigger")).toBe(false);
     expect(JSON.parse(output[1]!).status).toBe("PASSED");
+    // Single-Run poll backs off 1s -> 2s, honors 429 Retry-After: 5s, and caps steady-state polling at 3s.
+    expect(sleeps).toEqual([1000, 2000, 5000, 3000]);
+
+    // Explicit --interval larger than the default 3s cap is preserved.
+    let slowElapsed = 0;
+    const slowSleeps: number[] = [];
+    let slowReads = 0;
+    const slowRequest = vi.fn<typeof fetch>(async () => {
+      slowReads += 1;
+      return response(slowReads < 3 ? "RUNNING" : "PASSED");
+    });
+    expect(await runCli(
+      ["runs", "wait", "--run", runId, "--timeout", "60000", "--interval", "10000"],
+      environment,
+      io,
+      slowRequest,
+      undefined,
+      { now: () => slowElapsed, sleep: async (ms) => { slowSleeps.push(ms); slowElapsed += ms; } },
+    )).toBe(0);
+    expect(slowSleeps).toEqual([10000, 10000]);
+
+    // Concurrent waits on the same client scale the cap linearly (10 active -> 10s, 50 active -> 30s).
+    const { VenkatApi, pollCapMs } = await import("../src/api.js");
+    expect(pollCapMs(1, 1000)).toBe(3000);
+    expect(pollCapMs(10, 1000)).toBe(10000);
+    expect(pollCapMs(50, 1000)).toBe(30000);
+    const concurrentSleeps: number[] = [];
+    let concurrentNow = 0;
+    const readsByRun = new Map<string, number>();
+    const concurrentApi = new VenkatApi(
+      "https://api.qa.army",
+      "token",
+      async (input) => {
+        const id = String(input).split("/").pop()!;
+        const count = (readsByRun.get(id) ?? 0) + 1;
+        readsByRun.set(id, count);
+        return json({ run: { ...runObject(count < 6 ? "RUNNING" : "PASSED"), id, run_url: `https://app.qa.army/dashboard/first/projects/prj_${"3".repeat(32)}/tests/tst_${"4".repeat(32)}/runs/${id}` } });
+      },
+      { now: () => concurrentNow, sleep: async (ms) => { concurrentSleeps.push(ms); concurrentNow += ms; } },
+    );
+    await Promise.all(
+      Array.from({ length: 10 }, (_, idx) => concurrentApi.wait(`run_${String(idx + 1).padStart(32, "0")}`, 600_000, 1000)),
+    );
+    expect(Math.max(...concurrentSleeps)).toBe(10000);
   });
 
   it.each(["manual", "deploy"])("filters Run history by %s and preserves pagination", async (trigger) => {
