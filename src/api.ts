@@ -179,15 +179,55 @@ export class VenkatApi {
   }
 }
 
-async function apiFailure(response: Response): Promise<Error> {
-  const problem = await readProblem(response);
-  if (response.status === 403) {
-    return problem
-      ? new Error(`QA.army API request forbidden (${problem.code}): ${problem.title}`)
-      : new Error("QA.army API request failed (403)");
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly retryAfterMs?: number,
+    readonly code?: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
   }
-  if (problem) return new Error(`QA.army API request failed (${response.status} ${problem.code}): ${problem.title}`);
-  return new Error(`QA.army API request failed (${response.status})`);
+}
+
+function parseRetryAfterMs(header: string | null): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (!trimmed) return undefined;
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    return Number.isFinite(seconds) ? Math.max(0, Math.ceil(seconds * 1000)) : undefined;
+  }
+  const parsedDate = Date.parse(trimmed);
+  if (!Number.isNaN(parsedDate)) {
+    return Math.max(0, parsedDate - Date.now());
+  }
+  return undefined;
+}
+
+async function apiFailure(response: Response): Promise<ApiError> {
+  const problem = await readProblem(response);
+  const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"));
+  if (response.status === 403) {
+    return new ApiError(
+      problem
+        ? `QA.army API request forbidden (${problem.code}): ${problem.title}`
+        : "QA.army API request failed (403)",
+      response.status,
+      retryAfterMs,
+      problem?.code,
+    );
+  }
+  if (problem) {
+    return new ApiError(
+      `QA.army API request failed (${response.status} ${problem.code}): ${problem.title}`,
+      response.status,
+      retryAfterMs,
+      problem.code,
+    );
+  }
+  return new ApiError(`QA.army API request failed (${response.status})`, response.status, retryAfterMs);
 }
 
 async function readProblem(response: Response): Promise<{ readonly code: string; readonly title: string } | undefined> {
