@@ -97,10 +97,11 @@ export async function runCli(
   pendingClaim?: PendingClaimCommand,
 ): Promise<number> {
   try {
-    if (args.includes("--api-key")) {
+    const normalizedFlag = (arg: string) => arg.split("=")[0]?.toLowerCase() ?? "";
+    if (args.some((arg) => normalizedFlag(arg) === "--api-key")) {
       throw new Error("API keys must not be provided in process arguments; use WorkOS agent registration or secret injection");
     }
-    if (args.some((arg) => ["--secret", "--p8", "--private-key", "--service-account", "--token"].includes(arg))) {
+    if (args.some((arg) => ["--secret", "--p8", "--private-key", "--service-account", "--token"].includes(normalizedFlag(arg)))) {
       throw new Error("Build-source credentials must not be provided in process arguments; use --secret-env");
     }
     if (args.length === 1 && ["-V", "--version"].includes(args[0]!)) {
@@ -415,6 +416,7 @@ async function executeTestRun(api: VenkatApi, args: readonly string[], io: CliIo
       const group = record(groupReceipt.test_group, "QA.army returned an invalid Test Group");
       projectId = validateId(String(group.project_id ?? ""), "prj", "project ID");
     }
+    const seen = new Set<string>();
     const selection: { test_id: string; version: number }[] = [];
     let before: string | undefined;
     while (true) {
@@ -425,7 +427,13 @@ async function executeTestRun(api: VenkatApi, args: readonly string[], io: CliIo
       for (const candidate of tests) {
         const entry = record(candidate, "QA.army returned an invalid Test summary");
         if (entry.enabled !== true) continue;
+        if (entry.archived_at !== undefined && entry.archived_at !== null) continue;
+        const matchesPrimary = entry.group_id === groupId;
+        const matchesMany = Array.isArray(entry.group_ids) && entry.group_ids.some((gid) => gid === groupId);
+        if (!matchesPrimary && !matchesMany) continue;
         const testId = validateId(String(entry.id ?? ""), "tst", "test ID");
+        if (seen.has(testId)) continue;
+        seen.add(testId);
         const ver = Number(entry.version);
         if (!Number.isSafeInteger(ver) || ver < 1) throw new Error("QA.army returned an invalid Test version");
         selection.push({ test_id: testId, version: ver });
@@ -489,6 +497,7 @@ async function executeTestRun(api: VenkatApi, args: readonly string[], io: CliIo
       for (const candidate of tests) {
         const entry = record(candidate, "QA.army returned an invalid Test summary");
         if (entry.enabled !== true) continue;
+        if (entry.archived_at !== undefined && entry.archived_at !== null) continue;
         if (groupSet) {
           const matchesPrimary = typeof entry.group_id === "string" && groupSet.has(entry.group_id);
           const matchesMany = Array.isArray(entry.group_ids) && entry.group_ids.some((gid) => typeof gid === "string" && groupSet.has(gid));
@@ -631,29 +640,14 @@ async function execute(
             ...(flags.has("--build-version") ? { build_version: required(flags, "--build-version") } : {}),
             ...(flags.has("--platform") ? { platform: required(flags, "--platform") } : {}),
           };
+      const forbidden = findForbiddenBuildImportField(rawBody);
+      if (forbidden) throw new Error(`Field "${forbidden}" must never be passed to builds import`);
       const source = rawBody.source;
       if (source !== "firebase_app_distribution" && source !== "apple_testflight") {
         throw new Error("--source must be firebase_app_distribution or apple_testflight");
       }
       if (rawBody.platform !== undefined && !["ios", "android", "desktop"].includes(String(rawBody.platform))) {
         throw new Error("--platform must be ios, android, or desktop");
-      }
-      for (const forbidden of [
-        "api_key",
-        "apiKey",
-        "secret",
-        "p8",
-        "private_key",
-        "privateKey",
-        "token",
-        "binary_download_uri",
-        "binaryDownloadUri",
-        "download_url",
-        "downloadUrl",
-        "signed_url",
-        "signedUrl",
-      ]) {
-        if (forbidden in rawBody) throw new Error(`Field "${forbidden}" must never be passed to builds import`);
       }
       return api.operation(`/v1/projects/${id(flags, "--project", "prj")}/builds/import`, "POST", rawBody, undefined, key);
     }
@@ -841,11 +835,25 @@ async function execute(
       const query = new URLSearchParams();
       const inc = optionalBooleanFlag(flags, "--include-archived");
       if (inc !== undefined) query.set("include_archived", inc);
-      if (flags.has("--group")) query.set("group_id", rawId(flags, "--group", "tgr"));
+      const groupId = flags.has("--group") ? rawId(flags, "--group", "tgr") : undefined;
+      if (groupId !== undefined) query.set("group_id", groupId);
       if (flags.has("--limit")) query.set("limit", String(positiveInteger(required(flags, "--limit"), "--limit", 100)));
       if (flags.has("--before")) query.set("before", required(flags, "--before"));
       const qs = query.toString();
-      return api.operation(`/v1/projects/${id(flags, "--project", "prj")}/tests${qs ? `?${qs}` : ""}`);
+      const result = await api.operation(`/v1/projects/${id(flags, "--project", "prj")}/tests${qs ? `?${qs}` : ""}`);
+      if (groupId !== undefined && result && typeof result === "object" && !Array.isArray(result)) {
+        const payload = result as Record<string, unknown>;
+        if (Array.isArray(payload.tests)) {
+          const filtered = payload.tests.filter((candidate) => {
+            if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return false;
+            const entry = candidate as Record<string, unknown>;
+            if (entry.group_id === undefined && entry.group_ids === undefined) return true;
+            return entry.group_id === groupId || (Array.isArray(entry.group_ids) && entry.group_ids.includes(groupId));
+          });
+          return { ...payload, tests: filtered };
+        }
+      }
+      return result;
     }
     case "tests.create": {
       onlyFlags(flags, ["--project", "--input", "--platform"]);
@@ -1028,7 +1036,10 @@ function helpText(subject: readonly string[]): string {
     builds: "Usage: qa-army builds <list|reserve|complete|import|sources|sources-connect|sources-disconnect|releases> --project prj_... [--provider firebase_app_distribution|apple_testflight] [--secret-env ENV] [--input JSON --request-key KEY] [--build nbd_...]",
     bugs: "Usage: qa-army bugs <list|show|triage|fix|settings> --project prj_... [--bug bug_...|KEY] [--action accept|ignore|snooze|mark_duplicate|resolve|reopen] [--request-key KEY]",
     prs: "Usage: qa-army prs <approval-links|list|get|cancel|rerun|promote|amend-intent|settings|configure|usage|watch|watch-update> --project prj_... | --verification prv_... | --integration int_... | --workspace wsp_... [--input JSON] [--test tst_... --group tgr_...] [--request-key KEY]. approval-links reads QA-observed PR review links and evidence, not approval or merge readiness. The QA.army GitHub App runs dynamic and regression suites on qualifying pull requests and posts the QA.army check; configure/list/get manage dynamic verification, amend-intent signs a Workspace owner Intent Amendment for a POLICY_BLOCKED verification, and watch/watch-update manage an existing GitHub deployment watch for regression Groups. Reruns may consume up to three new Runs; planning is included.",
-    memories: "Usage: qa-army memories <questions|answer|list|create|update|approve|reject|archive|clear|settings|graph|summary|refresh-summary|code-map|sla|sla-update|ingest-signal|import|history> --project prj_... [--layer business|technical] [--input JSON] [--memory mem_... --version N] [--request-key KEY]",
+    memories: "Usage: qa-army memories <questions|answer|list|create|update|approve|reject|archive|delete|clear|settings|graph|summary|refresh-summary|code-map|sla|sla-update|ingest-signal|import|history> --project prj_... [--layer business|technical] [--input JSON] [--memory mem_... --version N] [--request-key KEY]",
+    members: "Usage: qa-army members <list> --workspace wsp_...",
+    invitations: "Usage: qa-army invitations <create> --workspace wsp_... --input JSON",
+    signals: "Usage: qa-army signals <send|list> --project prj_... [--message TEXT] [--persona per_...] [--source TEXT] [--request-key KEY]",
     auth: "Usage: qa-army auth <agent-register|agent-claim|status|logout> [options]. agent-register --email E opens the claim link here; add --print-link to print it for relay instead (remote, CI or sandboxed agents), then run agent-claim and enter the relayed code on stdin. agent-claim --new-link true issues a fresh link while the registration is still valid.",
     setup: 'Usage: qa-army setup --app-url <url> --project-name <name> --input <SaveTestRequest-JSON> [--workspace wsp_...]',
     workspaces: "Usage: qa-army workspaces <list|create|get|update|archive|unarchive|delete|star|unstar> [options]\n\nRun `qa-army workspaces <action> --help` or `qa-army docs workspaces <action>` for flags.",
@@ -1464,6 +1475,58 @@ function optionalCursor(flags: ReadonlyMap<string, string>) {
   const parsed = Number(raw);
   if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > 1_000_000_000) throw new Error("--after is invalid");
   return parsed;
+}
+
+const FORBIDDEN_BUILD_IMPORT_TOKENS = new Set(["p8"]);
+
+const FORBIDDEN_BUILD_IMPORT_SUBSTRINGS = [
+  "apikey",
+  "secret",
+  "p8key",
+  "privatekey",
+  "token",
+  "password",
+  "passwd",
+  "passphrase",
+  "credential",
+  "authorization",
+  "serviceaccount",
+  "binarydownloaduri",
+  "binarydownloadurl",
+  "downloadurl",
+  "downloaduri",
+  "signedurl",
+  "signeduri",
+] as const;
+
+function isForbiddenBuildImportField(name: string): boolean {
+  const normalized = name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (!normalized) return false;
+  if (FORBIDDEN_BUILD_IMPORT_SUBSTRINGS.some((term) => normalized.includes(term))) return true;
+  const tokens = name
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  return tokens.some((token) => FORBIDDEN_BUILD_IMPORT_TOKENS.has(token));
+}
+
+function findForbiddenBuildImportField(value: unknown): string | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findForbiddenBuildImportField(item);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  for (const [field, nested] of Object.entries(value)) {
+    if (isForbiddenBuildImportField(field)) return field;
+    const found = findForbiddenBuildImportField(nested);
+    if (found) return found;
+  }
+  return undefined;
 }
 
 function jsonObject(value: string): Record<string, unknown> {
