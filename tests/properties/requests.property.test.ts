@@ -30,7 +30,7 @@ describe("1714bc3: a build credential never leaves through the wrong door", () =
   it("1714bc3: builds import refuses a secret or download field in snake_case and camelCase", () =>
     neverSent(snake.flatMap((name) => [name, camel(name)])));
 
-  it.fails("1714bc3: it refuses them in every other casing, and refuses service_account (ApiKey and service_account are sent)", () =>
+  it("1714bc3: it refuses them in every other casing, and refuses service_account", () =>
     neverSent([...snake.map((name) => camel(`_${name}`)), ...snake.map((name) => name.toUpperCase()), "service_account", "serviceAccount"]));
 
   it("1714bc3: builds import still sends every clean release unchanged, with its request key", () =>

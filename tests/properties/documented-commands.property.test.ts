@@ -75,15 +75,15 @@ describe("the CLI, its help and its docs agree", () => {
   });
 
   const documented = docs.flatMap((file) => commandsIn(read(file)));
-  const shortKey = (command: string) => command.includes("--request-key sig-001 ");
+  const ingestSignal = (command: string) => command.includes("memories ingest-signal ");
 
   it("4351171: every command in a doc's code block runs, in any option order", () =>
-    everyExampleIsAccepted(documented.filter((command) => !shortKey(command))));
+    everyExampleIsAccepted(documented));
 
-  it.fails("4351171: the documented `memories ingest-signal` runs (its request key sig-001 is one character too short)", () =>
-    everyExampleIsAccepted(documented.filter(shortKey)));
+  it("4351171: the documented `memories ingest-signal` runs with a valid request key", () =>
+    everyExampleIsAccepted(documented.filter(ingestSignal)));
 
-  it.fails("4351171: every command in examples/README.md runs (`create test` takes no prompt text)", () =>
+  it("4351171: every command in examples/README.md runs", () =>
     everyExampleIsAccepted(commandsIn(read("examples/README.md"))));
 
   it("4351171: every example the CLI's own help prints runs", async () => {
@@ -132,7 +132,7 @@ describe("the CLI, its help and its docs agree", () => {
     expect((await actionsMissingFromHelp()).filter((command) => !withoutHelp.includes(command))).toEqual([]);
   });
 
-  it.fails("4ad1d53, 9be6957: a resource's help names every supported action (memories omits delete; members, invitations and signals have no help)", async () => {
+  it("4ad1d53, 9be6957: a resource's help names every supported action", async () => {
     expect(await actionsMissingFromHelp()).toEqual([]);
   });
 });
