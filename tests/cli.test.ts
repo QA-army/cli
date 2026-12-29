@@ -1823,4 +1823,46 @@ describe("Wave 0 CLI contract fixes", () => {
     )).toBe(1);
     expect(neverFetch).not.toHaveBeenCalled();
   });
+
+  it("advertises files and verification checks in docs tests create and surfaces 409 delete/upgrade guidance", async () => {
+    const docsOut: string[] = [];
+    expect(await runCli(
+      ["docs", "tests", "create", "--json"],
+      {},
+      { out: (s) => docsOut.push(s), error: vi.fn() },
+    )).toBe(0);
+    const docsJson = JSON.parse(docsOut[0]!) as {
+      input_schema: { properties: { steps: Array<{ type: string; verification?: Record<string, unknown> }>; execution_runtime?: string } };
+    };
+    expect(docsJson.input_schema.properties.steps[0]?.type).toContain("files");
+    expect(docsJson.input_schema.properties.steps[0]?.verification).toHaveProperty("checks");
+    expect(docsJson.input_schema.properties.execution_runtime).toBe("e2e|midscene|null");
+
+    const projectId = `prj_${"a".repeat(32)}`;
+    const upgradeFetch: typeof fetch = async () => json({
+      type: "https://app.qa.army/problems/plan_upgrade_required",
+      title: "The Free plan allows 10 saved Tests in total.",
+      status: 409,
+      code: "plan_upgrade_required",
+    }, 409);
+    const errors: string[] = [];
+    expect(await runCli(
+      [
+        "tests", "create", "--project", projectId, "--input",
+        JSON.stringify({
+          name: "Test 11",
+          enabled: true,
+          allow_web_search: false,
+          deep_thinking: false,
+          steps: [{ type: "assert", instruction: "Visible", enabled: true }],
+        }),
+      ],
+      { QA_ARMY_ACCESS_TOKEN: "tok" },
+      { out: vi.fn(), error: (s) => errors.push(s) },
+      upgradeFetch,
+    )).toBe(1);
+    expect(errors[0]).toContain("409 plan_upgrade_required");
+    expect(errors[0]).toContain("qa-army tests delete --test tst_...");
+    expect(errors[0]).toContain("Hobby ($39/mo)");
+  });
 });
