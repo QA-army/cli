@@ -362,15 +362,26 @@ function parseWatch(value: unknown, appOrigin: string): RunWatchBatch {
     next_after: number(payload.next_after), terminal: payload.terminal,
   };
 }
+const VALID_RUN_TRIGGERS = new Set(["manual", "deploy", "schedule"]);
+
 function parseRunList(value: unknown, trigger: string | null, appOrigin: string): RunListReceipt {
   const payload = record(value);
   if (!Array.isArray(payload.runs)) invalid();
-  if (trigger !== null && payload.runs.some((run) => record(run).trigger !== trigger)) {
-    throw new Error("QA.army returned Run evidence that does not match the requested trigger");
-  }
   const nextBefore = payload.next_before;
   if (nextBefore !== null && typeof nextBefore !== "string") invalid();
-  return { runs: payload.runs.map((run) => parseRun(run, appOrigin)), next_before: nextBefore as string | null };
+  const runs: RunReceipt[] = [];
+  for (const item of payload.runs) {
+    const raw = record(item);
+    const parsed = parseRun(raw, appOrigin);
+    if (trigger !== null) {
+      if (typeof raw.trigger !== "string" || !VALID_RUN_TRIGGERS.has(raw.trigger)) {
+        throw new Error("QA.army returned Run evidence that does not match the requested trigger");
+      }
+      if (raw.trigger !== trigger) continue;
+    }
+    runs.push(parsed);
+  }
+  return { runs, next_before: nextBefore as string | null };
 }
 function terminalRun(status: RunStatus) { return ["PASSED", "FAILED", "ERROR", "CANCELLED"].includes(status); }
 function isStatus(value: unknown): value is RunStatus { return typeof value === "string" && ["READY", "QUEUED", "PROVISIONING", "RUNNING", "PASSED", "FAILED", "ERROR", "CANCELLED"].includes(value); }

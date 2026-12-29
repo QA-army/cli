@@ -369,7 +369,39 @@ describe("QA.army public CLI contract", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it.each(["deploy", "unknown", null, undefined])("rejects filtered evidence with returned trigger %s", async (returnedTrigger) => {
+  it.each(["deploy", "schedule"])("filters out valid non-matching trigger %s runs on mixed-trigger pages without crashing", async (otherTrigger) => {
+    const manualRunId = `run_${"1".repeat(32)}`;
+    const otherRunId = `run_${"2".repeat(32)}`;
+    const projectId = `prj_${"3".repeat(32)}`;
+    const testId = `tst_${"4".repeat(32)}`;
+    const request = vi.fn<typeof fetch>(async () => json({ runs: [
+      { ...runObject("PASSED"), id: manualRunId, trigger: "manual", run_url: `https://app.qa.army/dashboard/first/projects/${projectId}/tests/${testId}/runs/${manualRunId}` },
+      { ...runObject("FAILED"), id: otherRunId, trigger: otherTrigger, run_url: `https://app.qa.army/dashboard/first/projects/${projectId}/tests/${testId}/runs/${otherRunId}` },
+    ], next_before: "cursor_next" }));
+    const output: string[] = [];
+    const io = { out: (value: string) => output.push(value), error: vi.fn() };
+    expect(await runCli(["runs", "list", "--test", testId, "--trigger", "manual"],
+      { QA_ARMY_ACCESS_TOKEN: "token" }, io, request)).toBe(0);
+    expect(io.error).not.toHaveBeenCalled();
+    expect(JSON.parse(output[0]!)).toMatchObject({
+      runs: [{ id: manualRunId, status: "PASSED" }],
+      next_before: "cursor_next",
+    });
+  });
+
+  it("still validates Run receipts on filtered pages even for non-matching triggers", async () => {
+    const request = vi.fn<typeof fetch>(async () => json({ runs: [
+      { ...runObject("PASSED"), trigger: "manual" },
+      { ...runObject("PASSED"), trigger: "deploy", run_url: "https://evil.example.test/steal" },
+    ], next_before: null }));
+    const io = { out: vi.fn(), error: vi.fn() };
+    expect(await runCli(["runs", "list", "--test", `tst_${"4".repeat(32)}`, "--trigger", "manual"],
+      { QA_ARMY_ACCESS_TOKEN: "token" }, io, request)).toBe(1);
+    expect(io.out).not.toHaveBeenCalled();
+    expect(io.error).toHaveBeenCalledWith(expect.stringContaining("invalid Run receipt"));
+  });
+
+  it.each(["unknown", null, undefined])("rejects filtered evidence with invalid or missing returned trigger %s", async (returnedTrigger) => {
     const request = vi.fn<typeof fetch>(async () => json({ runs: [
       { ...runObject("PASSED"), trigger: "manual" },
       { ...runObject("PASSED"), trigger: returnedTrigger },
@@ -1461,5 +1493,238 @@ describe("concurrent Project and Regression Suite trigger (tests run --project -
     expect(calls[4]!.method).toBe("DELETE");
     expect(JSON.parse(calls[5]!.body!).native_target).toEqual({ build_id: buildId, profile_id: "desktop-macos-arm64" });
     expect(JSON.stringify(out)).not.toContain("FAKE_SECRET_P8_BODY");
+  });
+});
+
+describe("Wave 0 CLI contract fixes", () => {
+  it("filters tests run --group client-side by group membership even when the server returns unfiltered Project tests", async () => {
+    const projectId = `prj_${"a".repeat(32)}`;
+    const targetGroupId = `tgr_${"1".repeat(32)}`;
+    const otherGroupId = `tgr_${"2".repeat(32)}`;
+    const primaryMemberId = `tst_${"1".repeat(32)}`;
+    const secondaryMemberId = `tst_${"2".repeat(32)}`;
+    const otherGroupTestId = `tst_${"3".repeat(32)}`;
+    const archivedTestId = `tst_${"4".repeat(32)}`;
+    const disabledTestId = `tst_${"5".repeat(32)}`;
+
+    const catalog = [
+      { id: primaryMemberId, project_id: projectId, group_id: targetGroupId, group_ids: [targetGroupId], enabled: true, version: 2, archived_at: null },
+      { id: secondaryMemberId, project_id: projectId, group_id: otherGroupId, group_ids: [otherGroupId, targetGroupId], enabled: true, version: 3, archived_at: null },
+      { id: otherGroupTestId, project_id: projectId, group_id: otherGroupId, group_ids: [otherGroupId], enabled: true, version: 1, archived_at: null },
+      { id: archivedTestId, project_id: projectId, group_id: targetGroupId, group_ids: [targetGroupId], enabled: true, version: 1, archived_at: "2026-10-01T00:00:00.000Z" },
+      { id: disabledTestId, project_id: projectId, group_id: targetGroupId, group_ids: [targetGroupId], enabled: false, version: 1, archived_at: null },
+    ];
+
+    const createdForTests: string[] = [];
+    const startedRunIds: string[] = [];
+    const fetchMock: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === `https://api.qa.army/v1/test-groups/${targetGroupId}`) {
+        return json({ test_group: { id: targetGroupId, project_id: projectId, name: "Auth", version: 1 } });
+      }
+      if (url.startsWith(`https://api.qa.army/v1/projects/${projectId}/tests?`)) {
+        const parsed = new URL(url);
+        expect(parsed.searchParams.get("group_id")).toBe(targetGroupId);
+        // Simulate an older server returning ALL tests in the Project, ignoring group_id, across two pages with a duplicate.
+        if (!parsed.searchParams.has("before")) {
+          return json({ tests: catalog.slice(0, 3), has_more: true, next_before: "cur_1" });
+        }
+        expect(parsed.searchParams.get("before")).toBe("cur_1");
+        return json({ tests: [catalog[0]!, ...catalog.slice(3)], has_more: false, next_before: null });
+      }
+      const testMatch = url.match(/\/v1\/tests\/(tst_[a-f0-9]{32})$/);
+      if (testMatch && method === "GET") {
+        const found = catalog.find((t) => t.id === testMatch[1]!);
+        expect(found?.id).not.toBe(otherGroupTestId);
+        return json({ test: found });
+      }
+      if (url === "https://api.qa.army/v1/runs" && method === "POST") {
+        const body = JSON.parse(String(init?.body)) as { test_id: string };
+        createdForTests.push(body.test_id);
+        const found = catalog.find((t) => t.id === body.test_id)!;
+        const runId = `run_${body.test_id.slice(4)}`;
+        return json({
+          run: {
+            ...runObject("READY"),
+            id: runId,
+            project_id: projectId,
+            test_group_id: found.group_id,
+            test_id: found.id,
+            run_url: `https://app.qa.army/dashboard/first/projects/${projectId}/tests/${found.id}/runs/${runId}`,
+            test_version: found.version,
+            context_schema_version: 5,
+          },
+        }, 201);
+      }
+      const startMatch = url.match(/\/v1\/runs\/(run_[a-f0-9]{32})\/start$/);
+      if (startMatch && method === "POST") {
+        startedRunIds.push(startMatch[1]!);
+        const testId = `tst_${startMatch[1]!.slice(4)}`;
+        const found = catalog.find((t) => t.id === testId)!;
+        return json({
+          run: {
+            ...runObject("QUEUED"),
+            id: startMatch[1]!,
+            project_id: projectId,
+            test_group_id: found.group_id,
+            test_id: found.id,
+            run_url: `https://app.qa.army/dashboard/first/projects/${projectId}/tests/${found.id}/runs/${startMatch[1]!}`,
+            test_version: found.version,
+            context_schema_version: 5,
+          },
+        }, 202);
+      }
+      throw new Error(`Unexpected ${method} ${url}`);
+    };
+
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await runCli(
+      ["tests", "run", "--group", targetGroupId, "--request-key", "group-filter-001"],
+      { QA_ARMY_ACCESS_TOKEN: "tok" },
+      { out: (s) => out.push(s), error: (s) => err.push(s) },
+      fetchMock,
+    );
+    expect(err).toEqual([]);
+    expect(code).toBe(0);
+    expect(createdForTests.sort()).toEqual([primaryMemberId, secondaryMemberId].sort());
+    expect(startedRunIds).toHaveLength(2);
+    const receipt = JSON.parse(out[0]!);
+    expect(receipt.status).toBe("DISPATCHED");
+    expect(receipt.selection).toEqual([
+      { test_id: primaryMemberId, version: 2 },
+      { test_id: secondaryMemberId, version: 3 },
+    ]);
+  });
+
+  it("forwards tests list --group --include-archived --limit --before and filters mixed-group replies safely", async () => {
+    const projectId = `prj_${"a".repeat(32)}`;
+    const targetGroupId = `tgr_${"1".repeat(32)}`;
+    const otherGroupId = `tgr_${"2".repeat(32)}`;
+    const seenUrls: string[] = [];
+    const fetchMock: typeof fetch = async (input) => {
+      seenUrls.push(String(input));
+      return json({
+        tests: [
+          { id: `tst_${"1".repeat(32)}`, group_id: targetGroupId, group_ids: [targetGroupId] },
+          { id: `tst_${"2".repeat(32)}`, group_id: otherGroupId, group_ids: [otherGroupId] },
+          { id: `tst_${"3".repeat(32)}`, group_id: otherGroupId, group_ids: [otherGroupId, targetGroupId] },
+        ],
+        has_more: true,
+        next_before: "cur_2",
+      });
+    };
+
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await runCli(
+      ["tests", "list", "--project", projectId, "--group", targetGroupId, "--include-archived", "true", "--limit", "25", "--before", "cur_1"],
+      { QA_ARMY_ACCESS_TOKEN: "tok" },
+      { out: (s) => out.push(s), error: (s) => err.push(s) },
+      fetchMock,
+    );
+    expect(err).toEqual([]);
+    expect(code).toBe(0);
+    const reqUrl = new URL(seenUrls[0]!);
+    expect(reqUrl.pathname).toBe(`/v1/projects/${projectId}/tests`);
+    expect(Object.fromEntries(reqUrl.searchParams)).toEqual({
+      include_archived: "true",
+      group_id: targetGroupId,
+      limit: "25",
+      before: "cur_1",
+    });
+    expect(JSON.parse(out[0]!)).toEqual({
+      tests: [
+        { id: `tst_${"1".repeat(32)}`, group_id: targetGroupId, group_ids: [targetGroupId] },
+        { id: `tst_${"3".repeat(32)}`, group_id: otherGroupId, group_ids: [otherGroupId, targetGroupId] },
+      ],
+      has_more: true,
+      next_before: "cur_2",
+    });
+  });
+
+  it("handles prs approval-links happy path, truncation notice, and 403/404 errors", async () => {
+    const projectId = `prj_${"a".repeat(32)}`;
+    const links = Array.from({ length: 10 }, (_, idx) => ({
+      pr_number: idx + 1,
+      repository_full_name: "QA-army/cli",
+      head_sha: `${idx}`.repeat(40),
+      review_url: `https://github.com/QA-army/cli/pull/${idx + 1}/files`,
+      qa_state: "PASSED",
+      verification_id: `prv_${String(idx + 1).padStart(32, "0")}`,
+      verification_url: `https://app.qa.army/dashboard/qa-army/projects/${projectId}/tests?tab=pull-requests`,
+      freshness_at: "2026-12-28T00:00:00.000Z",
+      evidence_reasons: ["COMPLETE_EXECUTION"],
+    }));
+
+    // 1. Happy path + truncation notice
+    const happyFetch: typeof fetch = async (input, init) => {
+      expect(String(input)).toBe(`https://api.qa.army/v1/projects/${projectId}/pr-approval-links`);
+      expect(init?.method).toBe("GET");
+      return json({
+        project_id: projectId,
+        links,
+        truncated: true,
+        notice: "Showing the 10 most recent QA-observed PR verifications.",
+      });
+    };
+    const out: string[] = [];
+    const err: string[] = [];
+    expect(await runCli(
+      ["prs", "approval-links", "--project", projectId, "--json"],
+      { QA_ARMY_ACCESS_TOKEN: "tok" },
+      { out: (s) => out.push(s), error: (s) => err.push(s) },
+      happyFetch,
+    )).toBe(0);
+    expect(err).toEqual([]);
+    expect(JSON.parse(out[0]!)).toEqual({
+      project_id: projectId,
+      links,
+      truncated: true,
+      notice: "Showing the 10 most recent QA-observed PR verifications.",
+    });
+
+    // 2. 403 Forbidden (e.g., profile API key / setup-only credential denied)
+    const forbiddenFetch: typeof fetch = async () => json({
+      code: "agent_capability_denied",
+      title: "Profile API keys cannot read PR approval links",
+    }, 403);
+    const err403: string[] = [];
+    const out403: string[] = [];
+    expect(await runCli(
+      ["prs", "approval-links", "--project", projectId, "--json"],
+      { QA_ARMY_ACCESS_TOKEN: "tok" },
+      { out: (s) => out403.push(s), error: (s) => err403.push(s) },
+      forbiddenFetch,
+    )).toBe(1);
+    expect(out403).toEqual([]);
+    expect(err403[0]).toContain("forbidden (agent_capability_denied)");
+
+    // 3. 404 Not Found
+    const notFoundFetch: typeof fetch = async () => json({
+      code: "resource_not_found",
+      title: "Project not found",
+    }, 404);
+    const err404: string[] = [];
+    const out404: string[] = [];
+    expect(await runCli(
+      ["prs", "approval-links", "--project", projectId, "--json"],
+      { QA_ARMY_ACCESS_TOKEN: "tok" },
+      { out: (s) => out404.push(s), error: (s) => err404.push(s) },
+      notFoundFetch,
+    )).toBe(1);
+    expect(out404).toEqual([]);
+    expect(err404[0]).toContain("404 resource_not_found");
+
+    // 4. Rejects malformed --project ID before HTTP
+    const neverFetch = vi.fn<typeof fetch>();
+    expect(await runCli(
+      ["prs", "approval-links", "--project", "bad", "--json"],
+      { QA_ARMY_ACCESS_TOKEN: "tok" },
+      { out: vi.fn(), error: vi.fn() },
+      neverFetch,
+    )).toBe(1);
+    expect(neverFetch).not.toHaveBeenCalled();
   });
 });
