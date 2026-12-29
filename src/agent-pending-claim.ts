@@ -3,7 +3,7 @@ import { QA_ARMY_CREDENTIAL_SERVICE, type NativeKeyringEntry } from "./auth-stor
 import { QA_ARMY_AGENT_IDENTITY_ACCOUNT } from "./agent-auth-store.js";
 import type { AgentRegistration } from "./workos-agent-registration.js";
 
-/** A registration awaiting its one-time user code, kept between `agent-register --print-link`
+/** A registration awaiting approval in the browser, kept between `agent-register --print-link`
  * and `agent-claim` so a remote, CI or sandboxed agent can relay the link and exit. The claim
  * token is a bearer for completion, so it lives only in the native keyring, never stdout. */
 export interface PendingAgentClaim {

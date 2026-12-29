@@ -215,7 +215,7 @@ export async function runCli(
       const result = await registration.registerAndClaim({
         loginHint: required(options, "--email"),
         productApiBaseUrl,
-        onAwaitingUserCode: (receipt) => io.out(JSON.stringify(receipt, null, 2)),
+        onAwaitingApproval: (receipt) => io.out(JSON.stringify(receipt, null, 2)),
       });
       io.out(JSON.stringify(result, null, 2));
       return 0;
@@ -328,7 +328,7 @@ async function authenticationStatus(
     ...(pending ? { pending_agent_claim: { ...pending, next: pending.registration_expired
       ? "qa-army auth agent-register --email <login-email> --print-link (the registration expired; this starts a new one)"
       : pending.link_expired
-        ? "qa-army auth agent-claim --new-link true" : "qa-army auth agent-claim (enter the relayed code)" } } : {}) }, null, 2));
+        ? "qa-army auth agent-claim --new-link true" : "qa-army auth agent-claim (waits for the browser approval)" } } : {}) }, null, 2));
   return source === "none" ? 1 : 0;
 }
 
@@ -1052,7 +1052,7 @@ function helpText(subject: readonly string[]): string {
     members: "Usage: qa-army members <list> --workspace wsp_...",
     invitations: "Usage: qa-army invitations <create> --workspace wsp_... --input JSON",
     signals: "Usage: qa-army signals <send|list> --project prj_... [--message TEXT] [--persona per_...] [--source TEXT] [--request-key KEY]",
-    auth: "Usage: qa-army auth <agent-register|agent-claim|status|logout> [options]. agent-register --email E opens the claim link here; add --print-link to print it for relay instead (remote, CI or sandboxed agents), then run agent-claim and enter the relayed code on stdin. agent-claim --new-link true issues a fresh link while the registration is still valid.",
+    auth: "Usage: qa-army auth <agent-register|agent-claim|status|logout> [options]. agent-register --email E opens the claim link here; add --print-link to print it for relay instead (remote, CI or sandboxed agents), then run agent-claim, which waits until the person approves in the browser and signs in with no code to copy. Show the person match_code; the approval page shows the same code. agent-claim --new-link true issues a fresh link while the registration is still valid.",
     setup: 'Usage: qa-army setup --app-url <url> --project-name <name> --input <SaveTestRequest-JSON> [--workspace wsp_...]',
     workspaces: "Usage: qa-army workspaces <list|create|get|update|archive|unarchive|delete|star|unstar> [options]\n\nRun `qa-army workspaces <action> --help` or `qa-army docs workspaces <action>` for flags.",
     projects: "Usage: qa-army projects <list|create|archive|unarchive|star|unstar|integrations|test-accounts|agent-email|agent-email-prepare> [options]\n\nRun `qa-army projects <action> --help` or `qa-army docs projects <action>` for flags.",
