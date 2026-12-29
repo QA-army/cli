@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { randomUUID } from "node:crypto";
-import { VenkatApi, type CommandRuntime } from "./api.js";
+import { ApiError, VenkatApi, type CommandRuntime } from "./api.js";
 import { ExecutorInlineFunctionOnlyTransport, parseRunWebCommand, type RunWebTransport } from "./web-run-client.js";
 import {
   NativeApiKeyCredentialStore,
@@ -857,7 +857,19 @@ async function execute(
     }
     case "tests.create": {
       onlyFlags(flags, ["--project", "--input", "--platform"]);
-      return api.operation(`/v1/projects/${id(flags, "--project", "prj")}/tests`, "POST", applyPlatformFlag(input(), flags.get("--platform")));
+      try {
+        return await api.operation(`/v1/projects/${id(flags, "--project", "prj")}/tests`, "POST", applyPlatformFlag(input(), flags.get("--platform")));
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 409 && error.code === "plan_upgrade_required") {
+          throw new ApiError(
+            `${error.message}\nDelete or archive an existing Test (\`qa-army tests delete --test tst_...\`, list with \`qa-army tests list --project ${rawId(flags, "--project", "prj")}\`) or upgrade to Hobby ($39/mo) at https://app.qa.army.`,
+            error.status,
+            error.retryAfterMs,
+            error.code,
+          );
+        }
+        throw error;
+      }
     }
     case "tests.get": onlyFlags(flags, ["--test"]); return api.operation(`/v1/tests/${id(flags, "--test", "tst")}`);
     case "tests.update": onlyFlags(flags, ["--test", "--version", "--input"]); return api.operation(`/v1/tests/${id(flags, "--test", "tst")}`, "PUT", input(), version());
@@ -1242,7 +1254,7 @@ const subcommandDocs: Readonly<Record<string, SubcommandDoc>> = {
   },
   "tests create": {
     usage: "qa-army tests create --project prj_... --input '<SaveTestRequest JSON>' [--platform web|ios|android|desktop|mac]",
-    summary: "Create a saved Test with ordered plain-language steps. --platform is sent to the API. ios, android, desktop, and mac also need native_target. The server checks the plan and whether a runner exists.",
+    summary: "Create a saved Test with ordered plain-language steps (act, assert, login, signup, verify_otp, verify_link, files, screenshot). --platform is sent to the API. ios, android, desktop, and mac also need native_target. Unimplemented step capabilities are rejected before saving, and Free plan limit errors (409 plan_upgrade_required) can be resolved by deleting Tests (`qa-army tests delete --test tst_...`) or upgrading to Hobby ($39/mo).",
     flags: [
       "--project prj_...  Project ID (required)",
       "--input JSON       SaveTestRequest object (required)",
@@ -1254,9 +1266,10 @@ const subcommandDocs: Readonly<Record<string, SubcommandDoc>> = {
       properties: {
         name: "string", description: "string|null", group_id: "tgr_...|null", enabled: "boolean",
         allow_web_search: "boolean", deep_thinking: "boolean", ephemeral_created_resource_cleanup: "boolean",
+        execution_runtime: "e2e|midscene|null",
         platform: "web|ios|android|desktop|mac",
         native_target: { build_id: "nbd_...", profile_id: "android-pixel9pro-15|ios-iphone16pro-18.2|desktop-linux-1440x900|desktop-macos-arm64" },
-        steps: [{ type: "act|assert|login|signup|verify_otp|verify_link|screenshot", instruction: "string", enabled: "boolean", verification: { expectation: "string", timeout_ms: "number" } }],
+        steps: [{ type: "act|assert|login|signup|verify_otp|verify_link|files|screenshot", instruction: "string", enabled: "boolean", verification: { expectation: "string", timeout_ms: "number", checks: [{ query: "string", equals: "string|number|boolean" }] } }],
       },
     },
     examples: ['qa-army tests create --project prj_... --platform web --input \'{"name":"Smoke","enabled":true,"allow_web_search":false,"deep_thinking":false,"steps":[{"type":"assert","instruction":"Heading visible","enabled":true}]}\''],
