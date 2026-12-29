@@ -227,12 +227,11 @@ export class WorkosAgentAuthCommand implements AgentAuthCommand {
   }
 
   private async verifySaved(credential: AgentCredential, productApiBaseUrl: string): Promise<AgentAuthReceipt> {
-    const registration = { registrationId: credential.registrationId };
     const exchanged = await this.workos.exchangeAssertion(credential.assertion);
     const qaUserId = await verifyAllowedProductCall(productApiBaseUrl, exchanged.accessToken, this.request);
     return {
       status: "AUTHENTICATED",
-      registration_id: registration.registrationId,
+      registration_id: credential.registrationId,
       qa_user_id: qaUserId,
       access_token_expires_in: exchanged.expiresIn,
       allowed_operation: "getSessionBootstrap",

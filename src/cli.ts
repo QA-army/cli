@@ -416,6 +416,7 @@ async function executeTestRun(api: VenkatApi, args: readonly string[], io: CliIo
       const group = record(groupReceipt.test_group, "QA.army returned an invalid Test Group");
       projectId = validateId(String(group.project_id ?? ""), "prj", "project ID");
     }
+    const seen = new Set<string>();
     const selection: { test_id: string; version: number }[] = [];
     let before: string | undefined;
     while (true) {
@@ -426,7 +427,13 @@ async function executeTestRun(api: VenkatApi, args: readonly string[], io: CliIo
       for (const candidate of tests) {
         const entry = record(candidate, "QA.army returned an invalid Test summary");
         if (entry.enabled !== true) continue;
+        if (entry.archived_at !== undefined && entry.archived_at !== null) continue;
+        const matchesPrimary = entry.group_id === groupId;
+        const matchesMany = Array.isArray(entry.group_ids) && entry.group_ids.some((gid) => gid === groupId);
+        if (!matchesPrimary && !matchesMany) continue;
         const testId = validateId(String(entry.id ?? ""), "tst", "test ID");
+        if (seen.has(testId)) continue;
+        seen.add(testId);
         const ver = Number(entry.version);
         if (!Number.isSafeInteger(ver) || ver < 1) throw new Error("QA.army returned an invalid Test version");
         selection.push({ test_id: testId, version: ver });
@@ -490,6 +497,7 @@ async function executeTestRun(api: VenkatApi, args: readonly string[], io: CliIo
       for (const candidate of tests) {
         const entry = record(candidate, "QA.army returned an invalid Test summary");
         if (entry.enabled !== true) continue;
+        if (entry.archived_at !== undefined && entry.archived_at !== null) continue;
         if (groupSet) {
           const matchesPrimary = typeof entry.group_id === "string" && groupSet.has(entry.group_id);
           const matchesMany = Array.isArray(entry.group_ids) && entry.group_ids.some((gid) => typeof gid === "string" && groupSet.has(gid));
@@ -827,11 +835,25 @@ async function execute(
       const query = new URLSearchParams();
       const inc = optionalBooleanFlag(flags, "--include-archived");
       if (inc !== undefined) query.set("include_archived", inc);
-      if (flags.has("--group")) query.set("group_id", rawId(flags, "--group", "tgr"));
+      const groupId = flags.has("--group") ? rawId(flags, "--group", "tgr") : undefined;
+      if (groupId !== undefined) query.set("group_id", groupId);
       if (flags.has("--limit")) query.set("limit", String(positiveInteger(required(flags, "--limit"), "--limit", 100)));
       if (flags.has("--before")) query.set("before", required(flags, "--before"));
       const qs = query.toString();
-      return api.operation(`/v1/projects/${id(flags, "--project", "prj")}/tests${qs ? `?${qs}` : ""}`);
+      const result = await api.operation(`/v1/projects/${id(flags, "--project", "prj")}/tests${qs ? `?${qs}` : ""}`);
+      if (groupId !== undefined && result && typeof result === "object" && !Array.isArray(result)) {
+        const payload = result as Record<string, unknown>;
+        if (Array.isArray(payload.tests)) {
+          const filtered = payload.tests.filter((candidate) => {
+            if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return false;
+            const entry = candidate as Record<string, unknown>;
+            if (entry.group_id === undefined && entry.group_ids === undefined) return true;
+            return entry.group_id === groupId || (Array.isArray(entry.group_ids) && entry.group_ids.includes(groupId));
+          });
+          return { ...payload, tests: filtered };
+        }
+      }
+      return result;
     }
     case "tests.create": {
       onlyFlags(flags, ["--project", "--input", "--platform"]);

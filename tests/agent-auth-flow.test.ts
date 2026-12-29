@@ -155,16 +155,7 @@ describe("one-link manual-code agent authentication", () => {
 
   it("opens the token-bearing URI through stdin with an empty child-process argument list", async () => {
     const calls: Array<{ readonly command: string; readonly args: readonly string[]; readonly stdin: string }> = [];
-    const launcher = (command: string, args: readonly string[]): StdinOnlyChildProcess => {
-      const emitter = new EventEmitter();
-      const call = { command, args, stdin: "" };
-      calls.push(call);
-      const child = Object.assign(emitter, {
-        stdin: { end: (value: string) => { call.stdin = value; queueMicrotask(() => emitter.emit("exit", 0)); } },
-        kill: () => true,
-      });
-      return child as unknown as StdinOnlyChildProcess;
-    };
+    const launcher = successfulLauncher(calls);
     const uri = `https://app.qa.army/auth/agent/claim?token=${attemptToken}`;
     await new MacOsStdinVerificationUriOpener("darwin", launcher).open(uri);
 
