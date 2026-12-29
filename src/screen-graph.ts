@@ -287,7 +287,8 @@ function parseGraph(value: unknown): ParsedGraph {
   const screens = arrayOf(raw.screens, 64, invalidGraph).map((item) => parseScreen(item));
   const edges = arrayOf(raw.edges, 128, invalidGraph).map((item) => parseEdge(item));
   const journeys = arrayOf(raw.journeys, 25, invalidGraph).map((item) => parseJourney(item));
-  const error = raw.error === null || raw.error === undefined ? null : typeof raw.error === "string" && raw.error.length > 0 && raw.error.length <= 300 ? raw.error : invalid(invalidGraph);
+  const error = raw.error === null || raw.error === undefined ? null : raw.error;
+  if (error !== null && (typeof error !== "string" || error.length < 1 || error.length > 300)) throw new Error(invalidGraph);
   return {
     raw,
     id: requireId(stringField(raw.id, invalidGraph), "sgr", "screen graph id"),
@@ -453,8 +454,4 @@ function arrayOf(value: unknown, max: number, message: string): unknown[] {
 function record(value: unknown, message: string): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(message);
   return value as Record<string, unknown>;
-}
-
-function invalid(message: string): never {
-  throw new Error(message);
 }
