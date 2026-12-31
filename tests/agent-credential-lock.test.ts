@@ -41,6 +41,8 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 const lockDirectory = () => join(home.value, ".qa-army-auth-lock");
 const lockFile = () => join(lockDirectory(), "agent-identity.lock");
 const exists = async (path: string) => stat(path).then(() => true, () => false);
+// Windows does not expose POSIX modes and the lock intentionally skips that check there.
+const posix = process.platform !== "win32";
 
 describe("native agent credential lock", () => {
   beforeEach(async () => {
@@ -59,8 +61,10 @@ describe("native agent credential lock", () => {
       seen.push((marker.mode & 0o077) === 0);
       return "finished";
     })).resolves.toBe("finished");
-    expect(seen).toEqual([true]);
-    expect((await stat(lockDirectory())).mode & 0o077).toBe(0);
+    if (posix) {
+      expect(seen).toEqual([true]);
+      expect((await stat(lockDirectory())).mode & 0o077).toBe(0);
+    }
     expect(await exists(lockFile())).toBe(false);
   });
 
@@ -72,7 +76,7 @@ describe("native agent credential lock", () => {
     await expect(withAgentCredentialLock(async () => "retried")).resolves.toBe("retried");
   });
 
-  it.each([0o750, 0o705, 0o700 | 0o007])("rejects a lock directory other users can reach (mode %s)", async (mode) => {
+  it.skipIf(!posix).each([0o750, 0o705, 0o700 | 0o007])("rejects a lock directory other users can reach (mode %s)", async (mode) => {
     await mkdir(lockDirectory(), { mode: 0o700 });
     await chmod(lockDirectory(), mode);
     const work = vi.fn(async () => "unreachable");
@@ -82,7 +86,7 @@ describe("native agent credential lock", () => {
     expect(work).not.toHaveBeenCalled();
   });
 
-  it("rejects a symlinked lock directory instead of trusting its target", async () => {
+  it.skipIf(!posix)("rejects a symlinked lock directory instead of trusting its target", async () => {
     const target = join(home.value, "elsewhere");
     await mkdir(target, { mode: 0o700 });
     await symlink(target, lockDirectory());

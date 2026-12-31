@@ -49,7 +49,8 @@ describe("evidence download", () => {
       evidence_id: evidenceId, path: destination, byte_size: content.length, sha256: digest(content), verified: true,
     });
     expect(await readFile(destination)).toEqual(content);
-    expect((await stat(destination)).mode & 0o077).toBe(0);
+    // Windows does not report POSIX modes for created files.
+    if (process.platform !== "win32") expect((await stat(destination)).mode & 0o077).toBe(0);
     expect(api.operation).toHaveBeenCalledWith(`/v1/evidence/${evidenceId}/open`, "POST", {});
   });
 
