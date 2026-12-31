@@ -35,4 +35,5 @@ jobs:
       - run: npm ci
       - run: npm run validate
       - run: npm run test:coverage
+        if: matrix.check == 'ubuntu-24.04'
       - run: npm run verify:public
