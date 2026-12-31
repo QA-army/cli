@@ -4,7 +4,8 @@ import { PRODUCTION_AGENT_ENDPOINTS } from "./agent-endpoints.js";
 
 const userCodePattern = /^[A-Z0-9]{4,8}(?:-[A-Z0-9]{4,8})?$/;
 const maximumResponseCharacters = 4_096;
-const pollIntervalMs = 5_000;
+const pollIntervalMs = 1_000;
+const transientPollIntervalMs = 5_000;
 const requestTimeoutMs = 10_000;
 
 /** Waits until the person approves the claim in their browser. Resolves to the one-time code that
@@ -39,16 +40,17 @@ export class PollingClaimApprovalWaiter implements ClaimApprovalWaiter {
     // An approval given just before the deadline is still collected by the check after it.
     for (;;) {
       const lastCheck = this.clock.now() >= deadline;
-      const userCode = await this.check(attemptToken, registration.registrationId);
-      if (userCode) return userCode;
+      const result = await this.check(attemptToken, registration.registrationId);
+      if (!result.transient && result.userCode) return result.userCode;
       if (lastCheck) {
         throw new Error("The claim link expired before it was approved; run qa-army auth agent-claim --new-link true for a fresh link");
       }
-      await this.clock.sleep(Math.min(pollIntervalMs, Math.max(deadline - this.clock.now(), 0)));
+      const intervalMs = result.transient ? (result.retryAfterMs ?? transientPollIntervalMs) : pollIntervalMs;
+      await this.clock.sleep(Math.min(intervalMs, Math.max(deadline - this.clock.now(), 0)));
     }
   }
 
-  private async check(attemptToken: string, registrationId: string): Promise<string | undefined> {
+  private async check(attemptToken: string, registrationId: string): Promise<CheckResult> {
     let response: Response;
     let text: string;
     try {
@@ -62,16 +64,23 @@ export class PollingClaimApprovalWaiter implements ClaimApprovalWaiter {
       });
       text = await response.text();
     } catch {
-      return undefined; // A dropped request is retried until the link expires.
+      return { transient: true }; // A dropped request is retried until the link expires.
     }
-    if (response.status === 429 || response.status >= 500) return undefined;
+    if (response.status === 429 || response.status >= 500) {
+      const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"), this.clock.now());
+      return retryAfterMs === undefined ? { transient: true } : { transient: true, retryAfterMs };
+    }
     if (!response.ok) throw new Error(`QA.army could not check the claim approval (${response.status})`);
     const approval = parseApproval(text);
-    if (approval.status === "pending") return undefined;
+    if (approval.status === "pending") return { transient: false };
     if (approval.registrationId !== registrationId) throw invalidResponse();
-    return approval.userCode;
+    return { transient: false, userCode: approval.userCode };
   }
 }
+
+type CheckResult =
+  | { readonly transient: false; readonly userCode?: string }
+  | { readonly transient: true; readonly retryAfterMs?: number };
 
 type Approval =
   | { readonly status: "pending" }
@@ -90,6 +99,18 @@ function parseApproval(text: string): Approval {
   if (value.status !== "approved" || typeof value.registration_id !== "string"
     || typeof value.user_code !== "string" || !userCodePattern.test(value.user_code)) throw invalidResponse();
   return { status: "approved", registrationId: value.registration_id, userCode: value.user_code };
+}
+
+function parseRetryAfterMs(header: string | null, now: number): number | undefined {
+  if (header === null) return undefined;
+  const trimmed = header.trim();
+  if (trimmed === "") return undefined;
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    return Number.isFinite(seconds) ? Math.max(0, Math.round(seconds * 1_000)) : undefined;
+  }
+  const date = Date.parse(trimmed);
+  return Number.isNaN(date) ? undefined : Math.max(0, date - now);
 }
 
 function invalidResponse(): Error {

@@ -12,7 +12,8 @@ const registration = {
   verificationExpiresAt: "2026-12-24T12:10:00.000Z",
 };
 const approved = { status: "approved", registration_id: registrationId, user_code: "BCDF-GHJK" };
-const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const reply = (body: unknown, status = 200, headers?: HeadersInit) =>
+  new Response(JSON.stringify(body), headers === undefined ? { status } : { status, headers });
 
 function fixture(...replies: Array<() => Response>) {
   let now = start;
@@ -27,7 +28,7 @@ describe("waiting for a browser approval", () => {
     const f = fixture(() => reply({ status: "pending" }), () => reply({ status: "pending" }), () => reply(approved));
     await expect(f.waiter.wait(registration)).resolves.toBe("BCDF-GHJK");
     expect(f.request).toHaveBeenCalledTimes(3);
-    expect(f.sleep.mock.calls).toEqual([[5_000], [5_000]]);
+    expect(f.sleep.mock.calls).toEqual([[1_000], [1_000]]);
     const [url, init] = f.request.mock.calls[0]!;
     expect(url).toBe("https://api.qa.army/v1/agent-auth/claim-attempts/poll");
     expect(init).toMatchObject({ method: "POST", redirect: "error", body: JSON.stringify({ claim_attempt_token: attemptToken }) });
@@ -38,12 +39,41 @@ describe("waiting for a browser approval", () => {
     const f = fixture(() => { throw new Error("offline"); }, () => reply({}, 429), () => reply({}, 503), () => reply(approved));
     await expect(f.waiter.wait(registration)).resolves.toBe("BCDF-GHJK");
     expect(f.request).toHaveBeenCalledTimes(4);
+    expect(f.sleep.mock.calls).toEqual([[5_000], [5_000], [5_000]]);
+  });
+
+  it("honors Retry-After on a throttled poll and then resumes the healthy interval", async () => {
+    const f = fixture(
+      () => reply({}, 429, { "retry-after": "2" }),
+      () => reply({ status: "pending" }),
+      () => reply(approved),
+    );
+    await expect(f.waiter.wait(registration)).resolves.toBe("BCDF-GHJK");
+    expect(f.sleep.mock.calls).toEqual([[2_000], [1_000]]);
+  });
+
+  it("honors an HTTP-date Retry-After on a failed poll", async () => {
+    const f = fixture(
+      () => reply({}, 503, { "retry-after": "Thu, 24 Dec 2026 12:00:03 GMT" }),
+      () => reply(approved),
+    );
+    await expect(f.waiter.wait(registration)).resolves.toBe("BCDF-GHJK");
+    expect(f.sleep.mock.calls).toEqual([[3_000]]);
   });
 
   it("stops when the short-lived link expires", async () => {
     const f = fixture(() => reply({ status: "pending" }));
     await expect(f.waiter.wait(registration)).rejects.toThrow("--new-link true");
     expect(f.elapsed()).toBe(600_000);
+    expect(f.sleep.mock.calls.every(([milliseconds]) => milliseconds === 1_000)).toBe(true);
+  });
+
+  it("clamps the last healthy sleep to the remaining deadline", async () => {
+    const shortLived = { ...registration, verificationExpiresAt: "2026-12-24T12:00:00.400Z" };
+    const f = fixture(() => reply({ status: "pending" }));
+    await expect(f.waiter.wait(shortLived)).rejects.toThrow("--new-link true");
+    expect(f.sleep.mock.calls).toEqual([[400]]);
+    expect(f.elapsed()).toBe(400);
   });
 
   it.each([
