@@ -2,6 +2,9 @@ import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import type { VenkatApi } from './api.js';
 
+/** An expected download or verification failure whose message is safe to show and never carries a URL. */
+class EvidenceFailure extends Error {}
+
 export async function downloadEvidence(api: VenkatApi, evidenceId: string, destination: string) {
   const opened = await api.operation(`/v1/evidence/${evidenceId}/open`, 'POST', {}) as {
     evidence?: {evidence_id?: unknown; sha256?: unknown; byte_size?: unknown}; capability?: {url?: unknown; expires_at?: unknown};
@@ -20,18 +23,19 @@ export async function downloadEvidence(api: VenkatApi, evidenceId: string, desti
   try {
     let response: Response;
     try { response = await fetch(url, {redirect:'error',signal:AbortSignal.timeout(120000)}); }
-    catch { throw new Error('Evidence download failed; request fresh access and retry'); }
-    if (!response.ok || !response.body) throw new Error('Evidence download failed');
+    catch { throw new EvidenceFailure('Evidence download failed; request fresh access and retry'); }
+    if (!response.ok || !response.body) throw new EvidenceFailure('Evidence download failed');
     const hash = createHash('sha256'); let bytes = 0;
     for await (const chunk of response.body) {
       bytes += chunk.length;
-      if (bytes > Number(artifact.byte_size) || bytes > maxBytes) throw new Error('Evidence byte size does not match the finalized artifact');
+      if (bytes > Number(artifact.byte_size) || bytes > maxBytes) throw new EvidenceFailure('Evidence byte size does not match the finalized artifact');
       hash.update(chunk); await file.writeFile(chunk);
     }
-    if (bytes !== artifact.byte_size || hash.digest('hex') !== artifact.sha256) throw new Error('Evidence integrity verification failed');
+    if (bytes !== artifact.byte_size || hash.digest('hex') !== artifact.sha256) throw new EvidenceFailure('Evidence integrity verification failed');
     complete = true;
     return {evidence_id:evidenceId,path:destination,byte_size:bytes,sha256:artifact.sha256,verified:true};
-  } catch {
+  } catch (error) {
+    if (error instanceof EvidenceFailure) throw error;
     throw new Error('Evidence download or integrity verification failed; no capability URL was retained');
   } finally {
     if (!complete) await file.truncate(0).catch(() => undefined);
@@ -85,11 +89,11 @@ export async function openEvidence(api: VenkatApi, evidenceId: string) {
   }
   try {
     const response = await api.fetchSigned(url, AbortSignal.timeout(30_000));
-    if (!response.ok) throw new Error("Evidence fetch failed");
+    if (!response.ok) throw new EvidenceFailure("Evidence fetch failed");
     const raw = Buffer.from(await response.arrayBuffer());
     const sha256 = createHash("sha256").update(raw).digest("hex");
     if (raw.byteLength !== Number(artifact.byte_size) || sha256 !== artifact.sha256) {
-      throw new Error("Evidence integrity verification failed");
+      throw new EvidenceFailure("Evidence integrity verification failed");
     }
     const text = raw.toString("utf8");
     let content: unknown = text;
@@ -97,7 +101,8 @@ export async function openEvidence(api: VenkatApi, evidenceId: string) {
       try { content = JSON.parse(text); } catch { content = text; }
     }
     return { evidence: artifact, verified: true, content };
-  } catch {
+  } catch (error) {
+    if (error instanceof EvidenceFailure) throw error;
     throw new Error("Evidence open or integrity verification failed; no capability URL was retained");
   }
 }
